@@ -1,0 +1,14 @@
+# Keeps the lights connected in the background, so other programs (such as a GNOME Shell extension) can use the
+# local server at 127.0.0.1:8765 without the window open. Opening the app then only shows a window of this service.
+# Install: see "Run in the background" in README.md.
+[Unit]
+Description=LED Controller (background connections)
+After=bluetooth.target
+
+[Service]
+ExecStart=%h/Documents/projects/led-controller/.venv/bin/python %h/Documents/projects/led-controller/app.py --headless
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

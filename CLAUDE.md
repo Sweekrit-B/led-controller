@@ -43,3 +43,4 @@ Desktop app for two Bluetooth lights and a keyboard: a Daybetter LED strip (adve
 - The keyboard preview is drawn on a canvas. `GLOW` in `index.html` has one animation per effect.
 - Never flash the on-screen preview quickly, not even for strobe. It can trigger seizures.
 - The server rejects requests from other websites. Keep the `Host` and `Content-Type` checks in `do_POST`.
+- `app.py --headless` runs the connections and server without a window (`led-controller.service`). A second launch finds the port taken and only opens a window, so the service and the app never both connect.

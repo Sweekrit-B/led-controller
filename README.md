@@ -24,7 +24,23 @@ python3 -m venv .venv
 .venv/bin/python app.py
 ```
 
-Closing the window quits the app.
+Closing the window quits the app, unless it runs in the background (below).
+
+### Run in the background
+
+The lights can stay connected without the window, as a systemd user service. Other programs, such as a GNOME Shell
+extension, can then use the local server at `127.0.0.1:8765`, and opening the app shows a window of the running
+service instead of connecting again. From the `led-controller` folder:
+
+```bash
+mkdir -p ~/.config/systemd/user
+sed "s|%h/Documents/projects/led-controller|$PWD|g" led-controller.service > ~/.config/systemd/user/led-controller.service
+systemctl --user daemon-reload
+systemctl --user enable --now led-controller.service
+```
+
+Stop it with `systemctl --user disable --now led-controller.service`. Its log is in
+`journalctl --user -u led-controller`.
 
 ### Keyboard access
 

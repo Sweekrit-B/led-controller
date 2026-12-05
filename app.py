@@ -1,6 +1,11 @@
-"""Controller for a Daybetter LED strip, a MeRGBW sunset lamp and a YUNZII AL71 keyboard. Run: .venv/bin/python app.py"""
+"""Controller for a Daybetter LED strip, a MeRGBW sunset lamp and a YUNZII AL71 keyboard. Run: .venv/bin/python app.py
+
+With --headless it keeps the connections and the local server without a window, for led-controller.service.
+"""
 import asyncio
 import json
+import signal
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -245,15 +250,24 @@ async def open_window():
     await window.wait()
 
 
-async def main():
+async def until_stopped():
+    """Wait for SIGTERM (systemctl stop) or Ctrl+C, so the lights disconnect cleanly."""
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, stop.set)
+    await stop.wait()
+
+
+async def main(headless=False):
     try:
         start_server()
-    except OSError:  # already running: show another window of it
-        return await open_window()
+    except OSError:  # already running, perhaps as the service: show another window of it
+        return None if headless else await open_window()
     lights = [asyncio.create_task(run_light("strip", Strip)), asyncio.create_task(run_light("lamp", Lamp)),
               asyncio.create_task(run_keyboard())]
     try:
-        await open_window()
+        await (until_stopped() if headless else open_window())
     finally:
         for light in lights:
             light.cancel()
@@ -262,6 +276,6 @@ async def main():
 
 if __name__ == "__main__":
     try:
-        asyncio.run(main())
+        asyncio.run(main(headless="--headless" in sys.argv[1:]))
     except KeyboardInterrupt:
         pass
