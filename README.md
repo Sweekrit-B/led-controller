@@ -69,3 +69,7 @@ Run the tests, which need no lights:
 - Keyboard protocol: [aula-f87-control](https://github.com/RadianceADM/aula-f87-control), [aula-f87-rgb](https://github.com/leetrat/aula-f87-rgb) and [f75-linux-manager](https://github.com/harshvats17/f75-linux-manager)
 
 This project is not affiliated with any of the manufacturers.
+
+## License
+
+[GPL-3.0](LICENSE)
