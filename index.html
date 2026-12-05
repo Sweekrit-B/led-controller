@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>LED Controller</title>
+<style>
+@property --light { syntax: '<color>'; inherits: true; initial-value: #f0f; }
+@property --push { syntax: '<number>'; inherits: true; initial-value: 0; }
+:root {
+  color-scheme: dark;
+  --panel: rgb(24 24 26 / .82);
+  --raised: #303034;
+  --soft: #b4b4ba;
+  --level: 1;
+  transition: --light .2s;
+}
+:root.cycling { transition: --light 1.3s; }
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: #000; color: #fff; font: 15px/1.35 Inter, system-ui, sans-serif; overflow-x: clip; }
+button, input { font: inherit; color: inherit; margin: 0; }
+button { border: 0; padding: 0; background: none; cursor: pointer; }
+:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+h1, h2, p { margin: 0; }
+h1, h2, #name, output { font-family: "Inter Display", Inter, system-ui, sans-serif; letter-spacing: -.02em; }
+
+.app { position: relative; display: grid; gap: 12px; max-width: 480px; min-height: 100vh; margin: auto; padding: 18px 16px; align-content: start; }
+header { display: flex; justify-content: space-between; align-items: center; gap: 16px; z-index: 1; }
+h1 { font-size: 24px; font-weight: 600; line-height: 1.15; }
+#devices { display: flex; gap: 16px; }
+#devices button { letter-spacing: inherit; color: #85858c; }
+#devices button:hover, #devices [aria-pressed=true] { color: #fff; }
+header p { color: var(--soft); font-size: 13px; overflow-wrap: anywhere; }
+
+#power { flex: none; width: 60px; height: 34px; padding: 3px; border-radius: 17px; background: var(--raised); transition: background .2s; }
+#power::before { content: ''; display: block; width: 28px; height: 28px; border-radius: 50%; background: #fff; transition: translate .2s; }
+#power[aria-checked=true] { background: #34c759; }
+#power[aria-checked=true]::before { translate: 26px; }
+
+.stage { text-align: center; }
+#coil { --ball: 164px; position: relative; height: 196px; margin: 0 -16px; }
+#coil::before { content: ''; position: absolute; inset: -60px 0; opacity: var(--level);
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--light) 60%, transparent), color-mix(in srgb, var(--light) 18%, transparent) 62%, transparent); }
+#coil svg { position: relative; width: 100%; height: 100%; mask: linear-gradient(#000 80%, transparent) intersect, linear-gradient(90deg, transparent, #000 8% 92%, transparent); }
+.lamp #coil svg, .lamp #tabs, .strip #sunset, .keyboard #coil svg, :root:not(.keyboard) :is(#keys, #rainbow, #static, .slider:has(#speed)), .keyboard .slider:has(#warmth) { display: none; }
+#keys { position: relative; width: 100%; height: 100%; object-fit: contain; }
+:is(.lamp, .keyboard) #coil { cursor: grab; touch-action: none; }
+.keyboard #whites { gap: 6px; }
+.keyboard #whites button { gap: 5px; font-size: 13px; }
+.keyboard #whites i { width: 10px; height: 10px; }
+#rainbow i { display: none; }
+/* The lamp: a glass ball with a light inside. --push moves the light slowly from its core outward. */
+.lamp #coil { animation: push 4s ease-in-out infinite alternate; }
+@keyframes push { to { --push: 1; } }
+.lamp #coil::before { translate: calc(var(--ball) * .5 * var(--x)) calc(var(--ball) * .5 * var(--y)); scale: calc(.9 + .2 * var(--push)); }
+/* --x, --y and --near place the light inside the ball. Dragging changes them. */
+.lamp #coil::after { --lit: calc(var(--level) * 100%); --at: calc(50% + var(--ball) * .5 * var(--x)) calc(50% + var(--ball) * .5 * var(--y));
+  content: ''; position: absolute; inset: 0; margin: auto; width: var(--ball); height: var(--ball); border-radius: 50%;
+  background:
+    radial-gradient(34% 20% at 34% 17%, rgb(255 255 255 / .6), transparent),
+    radial-gradient(30% 7% at 60% 92%, rgb(255 255 255 / .25), transparent),
+    radial-gradient(circle calc(var(--ball) * .7 * var(--near)) at var(--at), color-mix(in srgb, color-mix(in srgb, var(--light) 15%, #fff) var(--lit), #55555c) calc(8% + 5% * var(--push)),
+      color-mix(in srgb, var(--light) var(--lit), transparent) calc(22% + 12% * var(--push)),
+      color-mix(in srgb, var(--light) calc(var(--lit) * .35), transparent) 68%, transparent),
+    radial-gradient(circle, rgb(20 20 23 / .6) 55%, rgb(120 120 130 / .35) 70%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .22), inset 0 0 22px color-mix(in srgb, var(--light) var(--lit), rgb(255 255 255 / .15)),
+    calc(40px * var(--x)) calc(40px * var(--y)) calc(40px + 40px * var(--push)) color-mix(in srgb, var(--light) calc(var(--lit) * .7), transparent); }
+#name { position: relative; margin: 2px 0 14px; font-size: 34px; font-weight: 500; line-height: 1.1; }
+#whites { position: relative; display: flex; gap: 8px; }
+#whites button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; height: 42px; border-radius: 16px; background: var(--panel); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .1); font-size: 14px; }
+#whites i { width: 14px; height: 14px; border-radius: 50%; background: var(--band); }
+#whites [aria-pressed=true] { background: #fff; color: #000; font-weight: 600; }
+#whites [aria-pressed=true] i { box-shadow: 0 0 0 1px #0004; }
+
+#color { position: relative; }
+#static { position: absolute; top: 0; right: 0; width: 48px; height: 26px; border-radius: 13px; background: var(--raised); font-size: 12px; }
+#static[aria-pressed=true] { background: #fff; color: #000; font-weight: 600; }
+#dome { position: relative; aspect-ratio: 2; cursor: crosshair; touch-action: none; }
+#dome svg { display: block; width: 100%; height: 100%; }
+#handle { position: absolute; width: 34px; height: 34px; translate: -50% -50%; border: 4px solid #fff; border-radius: 50%; box-shadow: 0 1px 6px rgb(0 0 0 / .5); pointer-events: none; }
+.cycling #handle { display: none; }
+
+.panel { position: relative; padding: 12px 16px 14px; border-radius: 24px; background: var(--panel); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .07); }
+#presets, #sideColors { display: flex; margin: 14px -4px 0; }
+:is(#presets, #sideColors) button { flex: 1; height: 40px; display: grid; place-items: center; border-radius: 20px; }
+:is(#presets, #sideColors) i { width: 26px; height: 26px; border-radius: 50%; background: var(--band); }
+:is(#presets, #sideColors) [aria-pressed=true] i { outline: 2px solid #fff; outline-offset: 3px; }
+
+.slider { display: grid; grid-template-columns: 82px minmax(0, 1fr) 62px; align-items: center; }
+.slider label { font-size: 15px; font-weight: 500; color: var(--soft); }
+output { text-align: right; font-size: 15px; font-weight: 500; }
+input[type=range] { appearance: none; display: block; width: 100%; height: 42px; background: none; cursor: pointer; }
+input::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--track); }
+input::-webkit-slider-thumb { appearance: none; width: 36px; height: 24px; margin-top: -9px; border-radius: 12px; background: #fff; box-shadow: 0 1px 6px rgb(0 0 0 / .6); }
+#brightness, #speed, #side input { --track: linear-gradient(90deg, #fff var(--value), var(--raised) var(--value)); }
+#warmth { --track: linear-gradient(90deg, #b3d9ff, #fff, #ffa64d); }
+
+#tabs { display: flex; margin-bottom: 14px; padding: 4px; border-radius: 16px; background: rgb(0 0 0 / .5); }
+#tabs button { flex: 1 1 auto; height: 36px; border-radius: 12px; font-size: 13px; color: var(--soft); }
+#tabs button:hover { color: #fff; }
+#tabs [aria-pressed=true] { background: var(--raised); color: #fff; font-weight: 500; }
+#options { display: grid; grid-template-rows: 1fr 1fr; gap: 8px; height: 225px; }
+#options[hidden] { display: none; }
+#sideStyles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#side button:not(#sideColors *) { min-height: 46px; padding: 4px 8px; border-radius: 14px; background: rgb(255 255 255 / .06); font-size: 14px; line-height: 1.25; }
+#side button:not(#sideColors *):hover { background: rgb(255 255 255 / .12); }
+#sideStyles small { display: block; font-size: 11.5px; color: var(--soft); }
+#side [aria-pressed=true]:not(#sideColors *) { background: #fff; color: #000; font-weight: 600; }
+#side [aria-pressed=true]:not(#sideColors *) small { color: #444; font-weight: 400; }
+#sideSteady { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+#sideSingle { flex: none; width: 100px; }
+#side #sideColors { flex: 1; margin: 0; }
+#side .slider { grid-template-columns: 118px minmax(0, 1fr) 56px; }
+#options button { display: flex; flex-direction: column; gap: 8px; padding: 9px; border-radius: 16px; background: rgb(255 255 255 / .06); font-size: 13px; }
+#options button:hover { background: rgb(255 255 255 / .12); }
+#options i { flex: 1; width: 100%; border-radius: 9px; background: var(--band); }
+.keyboard #options { grid-template-rows: none; }
+.keyboard #options button { justify-content: center; align-items: center; padding: 0; }
+.keyboard #options i { display: none; }
+#options [aria-pressed=true] { background: #fff; color: #000; font-weight: 600; }
+
+@media (min-width: 820px) {
+  .app { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); grid-template-rows: auto auto auto; gap: 16px 40px; max-width: 1240px; padding: 28px 32px; align-content: center; }
+  header { grid-column: 1 / -1; }
+  #modes { grid-area: 2 / 2 / 4 / 3; align-self: center; }
+  #options { height: 280px; }
+  #coil { --ball: 260px; height: 320px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, :root, :root.cycling { transition: none !important; animation: none !important; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div>
+      <h1 id="devices"><button value="strip">Strip</button><button value="lamp">Lamp</button><button value="keyboard">Keyboard</button></h1>
+      <p id="message" role="status">Starting</p>
+    </div>
+    <button id="power" role="switch" aria-label="Power"></button>
+  </header>
+  <section class="stage">
+    <div id="coil"><svg viewBox="0 0 430 196" preserveAspectRatio="xMidYMid slice" aria-hidden="true"></svg><canvas id="keys" width="1280" height="640" aria-hidden="true"></canvas></div>
+    <p id="name" aria-live="polite"></p>
+    <div id="whites"></div>
+  </section>
+  <section class="panel">
+    <div class="slider"><label for="brightness">Brightness</label><input type="range" id="brightness" max="100"><output id="brightnessValue"></output></div>
+    <div class="slider"><label for="warmth">Warmth</label><input type="range" id="warmth" min="-100" max="100"><output id="warmthValue"></output></div>
+    <div class="slider"><label for="speed">Speed</label><input type="range" id="speed" max="4"><output id="speedValue"></output></div>
+  </section>
+  <section class="panel" id="modes">
+    <div id="tabs"></div>
+    <div id="color">
+      <div id="dome" role="slider" tabindex="0" aria-label="Color. Left and right change hue, up and down change white" aria-valuemin="0" aria-valuemax="359">
+        <svg viewBox="0 0 400 200"></svg>
+        <div id="handle"></div>
+      </div>
+      <button id="static">Static</button>
+      <div id="presets"></div>
+    </div>
+    <div id="options"></div>
+    <div id="side">
+      <div id="sideStyles" role="group" aria-label="Side light style"></div>
+      <div id="sideSteady">
+        <button id="sideSingle">Single color</button>
+        <div id="sideColors" role="group" aria-label="Side light color"></div>
+      </div>
+      <div class="slider"><label for="sideBrightness">Side brightness</label><input type="range" id="sideBrightness" max="4"><output id="sideBrightnessValue"></output></div>
+      <div class="slider"><label for="sideSpeed">Side speed</label><input type="range" id="sideSpeed" max="4"><output id="sideSpeedValue"></output></div>
+    </div>
+  </section>
+</div>
+<script>
+{
+const $ = id => document.getElementById(id);
+const root = document.documentElement;
+const DARK = '#1c1c1e';
+const COLORS = {Red: '#f00', Green: '#0f0', Blue: '#00f', Yellow: '#ff0', Teal: '#0ff', Purple: '#f0f', White: '#fff'};
+const ALL = Object.keys(COLORS);
+const RGB = ['Red', 'Green', 'Blue'];
+const single = ALL.map(c => [c, c.toUpperCase(), [c]]);
+// Tab: [prefix of the Effect name in daybetter_led_strip, [label, rest of the name, colors shown]]
+const EFFECTS = {
+  Gradient: ['FADE', [['Fast', 'COLORS_QUICK', ALL], ['Slow', 'COLORS_SLOW', ALL], ['Red, green', 'RED_GREEN', ['Red', 'Green']],
+    ['Red, blue', 'RED_BLUE', ['Red', 'Blue']], ['Green, blue', 'GREEN_BLUE', ['Green', 'Blue']]]],
+  Jump: ['SWITCH', [['Red, green, blue', 'RGB', RGB], ['All colors', 'ALL_PRESET_COLORS', ALL]]],
+  Strobe: ['STROBE', [['Red, green, blue', 'RGB', RGB], ['All colors', 'ALL_COLORS', ALL]]],
+  Flash: ['FLASH', [['All', 'ALL_PRESET_COLORS', ALL], ...single]],
+  Blink: ['BLINK', single],
+};
+// Keyboard effects: [number, name]
+const MODES = [[1, 'Static'], [2, 'Breathing'], [7, 'Ripple'], [12, 'Reactive'], [4, 'Flash away'], [5, 'Raindrops'],
+  [10, 'Snake'], [11, 'Neon stream'], [13, 'Sine wave']];
+const RAINBOW = {tab: 'Color', label: 'Rainbow', colors: ALL, id: 'RAINBOW'};
+// Side light styles, in the keyboard's order. The steady colors follow them.
+const SIDE_STYLES = [['Off', 'No side light'], ['Moving rainbow', 'Colors travel along'],
+  ['Color cycle', 'One color at a time'], ['Color fade', 'Each color fades in and out']];
+const SIDE_COLORS = ['Red', 'Green', 'Blue', 'Yellow', 'Purple', 'Teal', 'White'];
+const KEYBOARD_TABS = ['Effects', 'Side lights'];
+// Name, hue, added white
+const PRESETS = [['Red', 0, 0], ['Orange', 25, 0], ['Yellow', 55, 0], ['Green', 120, 0], ['Teal', 180, 0], ['Blue', 240, 0], ['Purple', 285, 0], ['Pink', 330, 40]];
+const WHITES = [['Warm', 30, 55], ['Neutral', 0, 100], ['Cool', 210, 80]];
+const SUNSET = ['Sunset', 10.6, 0]; // RGB 255, 45, 0
+const SWATCHES = [SUNSET, ...WHITES, ...PRESETS];
+const HUES = ['Red', 'Orange', 'Yellow', 'Lime', 'Green', 'Mint', 'Teal', 'Azure', 'Blue', 'Purple', 'Magenta', 'Rose'];
+// Dome geometry in SVG units. FIRST_HUE sits at the left end, which puts warm colors at the top.
+const CENTER = 200, OUTER = 178, INNER = 44, FIRST_HUE = 200;
+
+const LOOK = {white: 0, brightness: 100, effect: null, on: true};
+const states = {
+  strip: {...LOOK, hue: 25, ...JSON.parse(localStorage.strip || localStorage.led || '{}')},
+  lamp: {...LOOK, hue: SUNSET[1], ...JSON.parse(localStorage.lamp || '{}')},
+  keyboard: {...LOOK, hue: SUNSET[1], mode: 7, speed: 3, side: [1, 0, 4, 4], ...JSON.parse(localStorage.keyboard || '{}')},
+};
+if (!MODES.some(([mode]) => mode === states.keyboard.mode)) states.keyboard.mode = 7; // saved before that effect was removed
+let device, state, tab;
+const effects = Object.entries(EFFECTS).flatMap(([tab, [prefix, items]]) =>
+  items.map(([label, suffix, colors]) => ({tab, label, colors, id: `${prefix}_${suffix}`}))).concat(RAINBOW);
+let lastSent = 0, timer, requests = Promise.resolve();
+
+function rgb(hue, white) {
+  return [5, 3, 1].map(n => {
+    const k = (n + hue / 60) % 6;
+    return Math.round(255 * (1 - (1 - white / 100) * Math.max(0, Math.min(k, 4 - k, 1))));
+  });
+}
+
+// Requests run one at a time so a drag always ends on its last value.
+function send(name, value) {
+  lastSent = Date.now();
+  if (device === 'keyboard') {
+    const {on, mode, effect, hue, white, brightness, speed, side} = state;
+    name = 'lighting';
+    value = {effect: on ? mode : 0, color: effect ? null : rgb(hue, white), brightness: Math.round(brightness / 25), speed, side: on ? side : [0, ...side.slice(1)]};
+  }
+  const body = JSON.stringify({device, name, value});
+  requests = requests.then(() => fetch('/command', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body,
+  })).catch(() => {});
+}
+
+// turn: 0 is the left end of the dome, 1 the right end
+const point = (turn, r) => [CENTER - Math.cos(Math.PI * turn) * r, CENTER - Math.sin(Math.PI * turn) * r];
+
+function drawDome() {
+  const wedges = 30, rings = 6, hole = 36;
+  let cells = `<path d="M${CENTER - hole} ${CENTER}a${hole} ${hole} 0 0 1 ${2 * hole} 0z" fill="#fff"/>`;
+  for (let w = 0; w < wedges; w++) {
+    for (let k = 0; k < rings; k++) {
+      const far = CENTER - k * (CENTER - hole) / rings, near = far - (CENTER - hole) / rings;
+      const from = w / wedges, to = (w + 1) / wedges;
+      const fill = `rgb(${rgb((FIRST_HUE + 360 * (w + .5) / wedges) % 360, k * 100 / rings)})`;
+      cells += `<path d="M${point(from, near)}L${point(from, far)}A${far} ${far} 0 0 1 ${point(to, far)}L${point(to, near)}A${near} ${near} 0 0 0 ${point(from, near)}z" fill="${fill}" stroke="${fill}" stroke-width=".6"/>`;
+    }
+  }
+  $('dome').querySelector('svg').innerHTML = cells;
+}
+
+// The strip wound into a coil, as 3D quads painted back to front. CSS colors it from --light.
+function drawCoil() {
+  const radius = 62, width = 30, pitch = 50, steps = 36, yaw = .42, tilt = -.16, camera = 620;
+  const turnView = ([x, y, z]) => {
+    const x1 = x * Math.cos(yaw) + z * Math.sin(yaw), z1 = z * Math.cos(yaw) - x * Math.sin(yaw);
+    return [x1 * Math.cos(tilt) - y * Math.sin(tilt), x1 * Math.sin(tilt) + y * Math.cos(tilt), z1];
+  };
+  // a: angle around the coil, side: position across the strip, -1 to 1
+  const surface = (a, side) => turnView([pitch * a / (2 * Math.PI) + side * width / 2, radius * Math.cos(a), radius * Math.sin(a)]);
+  const screen = ([x, y, z]) => {
+    const scale = camera / (camera - z);
+    return [215 + x * scale, 98 + y * scale].map(n => n.toFixed(1));
+  };
+  const quad = (from, to, side, fill) =>
+    `<polygon points="${[[from, -side], [to, -side], [to, side], [from, side]].map(c => screen(surface(...c))).join(' ')}" style="fill:${fill}"/>`;
+  const lit = (share, base) => `color-mix(in srgb, var(--light) calc(var(--level) * ${share}%), ${base})`;
+
+  const pieces = [];
+  for (let i = -steps * 7; i < steps * 7; i++) {
+    const from = i * 2 * Math.PI / steps, size = 2 * Math.PI / steps, middle = from + size / 2;
+    const center = surface(middle, 0);
+    const [nx, ny, nz] = turnView([0, Math.cos(middle), Math.sin(middle)]);
+    const outside = nz > 0;
+    const shine = Math.max(0, (outside ? 1 : -1) * (-.35 * nx - .6 * ny + .7 * nz));
+    const grey = Math.round(outside ? 50 + 150 * shine : 22 + 45 * shine);
+    let art = quad(from, from + size * 1.06, 1, lit(outside ? 45 : 30, `rgb(${grey},${grey},${grey})`));
+    if (outside && i % 3 === 0) {
+      const [x, y] = screen(center);
+      art += quad(from + size * .12, from + size * .88, .4, lit(100, '#77756a'))
+        + quad(from + size * .25, from + size * .75, .26, lit(100, '#a5a28c').replace('var(--light)', 'color-mix(in srgb, var(--light) 25%, white)'))
+        + `<circle cx="${x}" cy="${y}" r="${(8 + 16 * nz).toFixed(1)}" fill="url(#halo)"/>`;
+    }
+    pieces.push([center[2], art]);
+  }
+  pieces.sort((a, b) => a[0] - b[0]);
+  $('coil').querySelector('svg').innerHTML = `<radialGradient id="halo">
+    <stop style="stop-color:var(--light);stop-opacity:calc(var(--level) * .75)"/>
+    <stop offset="1" style="stop-color:var(--light);stop-opacity:0"/></radialGradient>` + pieces.map(p => p[1]).join('');
+}
+
+// The AL71's keys in key widths: x, y, width
+const KEYS = [[...Array(13).fill(1), 2], [1.5, ...Array(12).fill(1), 1.5], [1.75, ...Array(11).fill(1), 2.25],
+  [2.25, ...Array(10).fill(1), 2.75], [1.25, 1.25, 1.25, 6.25, 1, 1, 1, 1]].flatMap((row, y) => {
+  let end = 0;
+  return row.map(width => [(end += width) - width, y, width]);
+}).concat([0, 1, 2].flatMap(y => [[15.2, y, 1], [16.2, y, 1]]), [[15.2, 3.2, 1], [14.2, 4.2, 1], [15.2, 4.2, 1], [16.2, 4.2, 1]])
+  .map(([x, y, width]) => ({x, y, width, cx: x + width / 2, cy: y + .5}));
+const view = {yaw: .12, pitch: 1.08, clock: 5, sideClock: 0, last: 0, goal: null};
+const lampView = {yaw: .6, pitch: .3};
+
+const wave = turn => .5 - .5 * Math.cos(turn * 2 * Math.PI);
+const bump = distance => Math.exp(-distance * distance);
+// Lights around pretend key presses, one every `gap` seconds.
+function presses(t, gap, glow) {
+  let level = 0;
+  for (let n = Math.floor(t / gap); n > t / gap - 5; n--) level = Math.max(level, glow(KEYS[(n * 29 % 71 + 71) % 71], t - n * gap));
+  return level;
+}
+const fade = (age, seconds) => Math.min(1, age * 4) * Math.max(0, 1 - age / seconds);
+// Effect number: [brightness of a key from 0 to 1, its place in the rainbow]. All slow: fast flashing can trigger seizures.
+const GLOW = {
+  1: key => [1, key.cx / 17],
+  2: (key, t) => [wave(t / 4), key.cx / 17],
+  4: (key, t) => [presses(t, 1.6, (k, age) => k.y === key.y ? bump(Math.abs(key.cx - k.cx) - age * 6) * fade(age, 3) : 0), key.cx / 17],
+  5: (key, t) => [presses(t, .7, (k, age) => k === key ? fade(age, 3) : 0), key.cx * .37],
+  7: (key, t) => [presses(t, 1.8, (k, age) => bump(Math.hypot(key.cx - k.cx, key.cy - k.cy) - age * 4.5) * fade(age, 4)), key.cx / 17],
+  10: (key, t) => {
+    const place = key.y % 2 < 1 ? key.cx : 17.2 - key.cx;
+    const behind = (t * 7 - Math.floor(key.y) * 17.2 - place + 860) % 86;
+    return [Math.max(0, 1 - behind / 9), behind / 9];
+  },
+  11: (key, t) => [.25 + .75 * wave(key.cx / 12 - t / 5), key.cx / 34 - t / 12],
+  12: (key, t) => [presses(t, 1, (k, age) => k === key ? fade(age, 2) : 0), key.cx / 17],
+  13: (key, t) => [bump((key.cy - 2.6 - 2 * Math.sin(key.cx * .6 - t * 1.5)) * .9), key.cx / 17],
+};
+
+const keysLight = new OffscreenCanvas(1280, 640);
+
+function drawKeyboard() {
+  const {yaw, pitch, clock, sideClock} = view;
+  const ctx = $('keys').getContext('2d'), light = keysLight.getContext('2d');
+  const rainbow = turn => rgb(((turn % 1) + 1) % 1 * 360, 0);
+  const depth = (x, y) => (x - 8.6) * Math.sin(yaw) + (y - 2.6) * Math.cos(yaw);
+  // Keeps the keyboard inside the canvas at every angle
+  const size = Math.min(1090 / (18.2 * Math.cos(yaw) + 6.2 * Math.abs(Math.sin(yaw))),
+    500 / ((18.2 * Math.abs(Math.sin(yaw)) + 6.2 * Math.cos(yaw)) * Math.sin(pitch) + 1.5 * Math.cos(pitch)));
+  const screen = ([x, y, z]) => {
+    const across = (x - 8.6) * Math.cos(yaw) - (y - 2.6) * Math.sin(yaw), near = depth(x, y);
+    const scale = size * 40 / (40 - near * Math.cos(pitch) - z * Math.sin(pitch));
+    return [640 + across * scale, 300 + (near * Math.sin(pitch) - z * Math.cos(pitch)) * scale];
+  };
+  const face = (target, fill, corners, round = 0) => {
+    target.beginPath();
+    for (const corner of corners) target.lineTo(...screen(corner));
+    target.closePath();
+    target.fillStyle = target.strokeStyle = fill;
+    target.fill();
+    target.lineWidth = round;
+    target.lineJoin = 'round';
+    if (round) target.stroke();
+  };
+  const flat = (x1, y1, x2, y2, z) => [[x1, y1, z], [x2, y1, z], [x2, y2, z], [x1, y2, z]];
+  const mix = (base, color, share) => `rgb(${color.map(c => base + c * share)})`;
+
+  ctx.clearRect(0, 0, 1280, 640);
+  light.clearRect(0, 0, 1280, 640);
+  const power = state.on ? .3 + state.brightness / 143 : 0;
+  const chosen = rgb(state.hue, state.white);
+  const lit = KEYS.map(key => {
+    const [level, turn] = GLOW[state.mode](key, clock);
+    return {...key, color: (state.effect ? rainbow(turn) : chosen).map(c => c * level * power)};
+  });
+
+  // Case: front, the visible end with its light strip, then the top
+  const [left, right, back, front] = [-.5, 17.7, -.5, 5.7], end = yaw > 0 ? right : left;
+  const [style, , sideBrightness] = state.side;
+  let sideLevel = .25 + sideBrightness * .1875, strip = null;
+  if (state.on && style) {
+    if (style === 3) sideLevel *= wave(sideClock / 3);
+    strip = ctx.createLinearGradient(...screen([end, back, 0]), ...screen([end, front, 0]));
+    for (let i = 0; i <= 6; i++) {
+      strip.addColorStop(i / 6, style === 1 ? `rgb(${rainbow(i / 8 - sideClock / 4)})` : style === 2 ? `rgb(${rainbow(sideClock / 10)})`
+        : COLORS[SIDE_COLORS[style === 3 ? Math.floor(sideClock / 3) % 7 : style - 4]]);
+    }
+    // Both strips light up the desk
+    ctx.globalAlpha = sideLevel * .6;
+    ctx.filter = 'blur(22px)';
+    for (const [x, out] of [[left, -1], [right, 1]]) face(ctx, strip, flat(x, back + .4, x + out * .9, front - .4, -.9));
+    ctx.filter = 'none';
+    ctx.globalAlpha = 1;
+  }
+  face(ctx, '#141416', [[left, front, .4], [right, front, .4], [right, front, -.9], [left, front, -.9]], 6);
+  face(ctx, '#1b1b1e', [[end, back, .4], [end, front, .4], [end, front, -.9], [end, back, -.9]], 6);
+  if (strip) {
+    ctx.globalAlpha = sideLevel;
+    for (const blur of [14, 0]) {
+      ctx.filter = `blur(${blur}px)`;
+      face(ctx, strip, [[end, back + .3, .05], [end, front - .3, .05], [end, front - .3, -.4], [end, back + .3, -.4]], blur || 2);
+    }
+    ctx.filter = 'none';
+    ctx.globalAlpha = 1;
+  }
+  face(ctx, '#2c2c30', flat(left, back, right, front, .4), 8);
+  face(ctx, '#060607', flat(-.1, -.1, 17.3, 5.3, .4), 4);
+
+  face(ctx, '#8d8d94', flat(16.35, 3.35, 17.05, 4.05, .4), 6); // badge
+
+  // Light shines up between the keys
+  for (const {x, y, width, color} of lit) face(light, `rgb(${color})`, flat(x - .04, y - .04, x + width + .04, y + 1.04, .3));
+  ctx.globalCompositeOperation = 'lighter';
+  for (const [blur, alpha] of [[4, 1], [20, .8]]) {
+    ctx.filter = `blur(${blur}px)`;
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(keysLight, 0, 0);
+  }
+  ctx.filter = 'none';
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+
+  lit.sort((a, b) => depth(a.cx, a.cy) - depth(b.cx, b.cy));
+  for (const {x, y, width, color} of lit) {
+    const [l, r, b, f] = [x + .12, x + width - .12, y + .1, y + .84], [tl, tr, tb, tf] = [l + .07, r - .07, b + .03, f - .1];
+    const [near, top] = yaw > 0 ? [r, tr] : [l, tl];
+    face(ctx, mix(20, color, .22), [[near, b, .45], [near, f, .45], [top, tf, .85], [top, tb, .85]], 2);
+    face(ctx, mix(24, color, .34), [[l, f, .45], [r, f, .45], [tr, tf, .85], [tl, tf, .85]], 2);
+    face(ctx, mix(48, color, .05), flat(tl, tb, tr, tf, .85), 7);
+  }
+}
+
+function animateKeyboard(now) {
+  requestAnimationFrame(animateKeyboard);
+  if (device !== 'keyboard' || now - view.last < 30) return;
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const seconds = still ? 0 : Math.min(.1, (now - view.last) / 1000);
+  view.clock += seconds * (.5 + state.speed * .15);
+  view.sideClock += seconds * (.4 + state.side[3] * .2);
+  view.last = now;
+  if (view.goal) for (const angle in view.goal) view[angle] += (view.goal[angle] - view[angle]) * (still ? 1 : .12);
+  drawKeyboard();
+}
+
+// The lamp's light sits off center, so turning the ball moves it.
+function turnLamp() {
+  const {yaw, pitch} = lampView;
+  root.style.setProperty('--x', .42 * Math.sin(yaw) * Math.cos(pitch));
+  root.style.setProperty('--y', .42 * Math.sin(pitch));
+  root.style.setProperty('--near', .85 + .2 * Math.cos(yaw) * Math.cos(pitch));
+}
+
+function pickColor(event) {
+  const box = $('dome').getBoundingClientRect();
+  const x = (event.clientX - box.left) / box.width * 400 - CENTER;
+  const y = Math.max(0, CENTER - (event.clientY - box.top) / box.height * 200);
+  const turn = 1 - Math.atan2(y, x) / Math.PI;
+  const white = (OUTER - Math.hypot(x, y)) / (OUTER - INNER) * 100;
+  setColor({
+    hue: (FIRST_HUE + Math.min(359, Math.round(turn * 360))) % 360,
+    white: Math.round(Math.max(0, Math.min(100, white))),
+  });
+}
+
+// Draws an effect's rhythm over time: smooth for gradients, hard edges and dark gaps for the rest.
+function band({tab, colors}) {
+  const hex = colors.map(c => COLORS[c]);
+  if (tab === 'Gradient') return `linear-gradient(90deg, ${[...hex, hex[0]]})`;
+  if (tab === 'Blink') return `linear-gradient(90deg, ${[DARK, hex[0], DARK, hex[0], DARK]})`;
+  const lit = {Jump: 1, Flash: .55, Strobe: .3}[tab];
+  const beats = hex.length > 1 ? hex : [hex[0], hex[0], hex[0]];
+  const width = 100 / beats.length;
+  return `linear-gradient(90deg, ${beats.map((c, i) =>
+    `${c} ${i * width}% ${(i + lit) * width}%, ${DARK} ${(i + lit) * width}% ${(i + 1) * width}%`)})`;
+}
+
+function swatch(parent, label, background, click) {
+  const button = document.createElement('button');
+  const fill = document.createElement('i');
+  fill.style.setProperty('--band', background);
+  button.append(fill);
+  button.onclick = click;
+  parent.append(button);
+  if (parent === $('presets') || parent === $('sideColors')) button.ariaLabel = button.title = label;
+  else button.append(label);
+  return button;
+}
+
+function showDevice(name) {
+  device = localStorage.device = name;
+  state = states[device];
+  for (const name in states) root.classList.toggle(name, name === device);
+  for (const button of $('tabs').children) button.hidden = button.textContent !== 'Color' && KEYBOARD_TABS.includes(button.textContent) !== (device === 'keyboard');
+  $('brightness').step = device === 'keyboard' ? 25 : 1;
+  for (const button of $('devices').children) button.ariaPressed = button.value === device;
+  showTab(effects.find(e => e.id === state.effect)?.tab || 'Color');
+}
+
+function showTab(name) {
+  // Turn the keyboard so that its side strip shows
+  if ((name === 'Side lights') !== (tab === 'Side lights')) view.goal = name === 'Side lights' ? {yaw: .4, pitch: .75} : {yaw: .12, pitch: 1.08};
+  tab = name;
+  for (const button of $('tabs').children) button.ariaPressed = button.textContent === tab;
+  $('color').hidden = tab !== 'Color';
+  $('side').hidden = tab !== 'Side lights';
+  $('options').hidden = tab === 'Color' || tab === 'Side lights';
+  const shown = effects.filter(e => e.tab === tab);
+  $('options').replaceChildren();
+  $('options').style.gridTemplateColumns = `repeat(${{2: 1, 5: 3}[shown.length] || 4}, minmax(0, 1fr))`;
+  if (tab === 'Effects') {
+    $('options').style.gridTemplateColumns = 'repeat(3, minmax(0, 1fr))';
+    for (const [mode, label] of MODES) {
+      swatch($('options'), label, '', () => {
+        Object.assign(state, {mode, on: true});
+        send();
+        render();
+      }).dataset.effect = mode;
+    }
+  }
+  for (const effect of shown) {
+    swatch($('options'), effect.label, band(effect), () => {
+      Object.assign(state, {effect: effect.id, on: true});
+      send('effect', effect.id);
+      render();
+    }).dataset.effect = effect.id;
+  }
+  render();
+}
+
+function render() {
+  const {hue, white, brightness, effect, on} = state;
+  localStorage[device] = JSON.stringify(state);
+  $('brightness').value = brightness;
+  $('brightness').style.setProperty('--value', brightness + '%');
+  $('brightnessValue').value = brightness + '%';
+  $('power').ariaChecked = on;
+  root.style.setProperty('--level', on ? .3 + brightness / 143 : 0);
+  for (const button of $('options').children) button.ariaPressed = button.dataset.effect === String(state.mode ?? effect);
+  if (state.side) {
+    const [style, , ...levels] = state.side;
+    [...$('sideStyles').children, ...$('sideColors').children].forEach((button, i) => button.ariaPressed = i === style);
+    $('sideSingle').ariaPressed = style >= SIDE_STYLES.length;
+    $('sideSpeed').parentElement.style.visibility = style > 0 && style < SIDE_STYLES.length ? '' : 'hidden'; // the rest do not move
+    ['sideBrightness', 'sideSpeed'].forEach((id, i) => {
+      $(id).value = levels[i];
+      $(id).style.setProperty('--value', levels[i] * 25 + '%');
+      $(id + 'Value').value = i ? levels[i] + 1 + ' of 5' : levels[i] * 25 + '%';
+    });
+  }
+  $('static').ariaPressed = state.mode === 1 && !effect;
+  $('rainbow').ariaPressed = effect === RAINBOW.id;
+  $('speed').value = state.speed;
+  $('speed').style.setProperty('--value', state.speed * 25 + '%');
+  $('speedValue').value = state.speed + 1 + ' of 5';
+
+  const preset = SWATCHES.findIndex(([, h, w]) => !effect && white === w && (hue === h || w === 100));
+  swatches.forEach((button, i) => button.ariaPressed = i === preset);
+  const turn = (hue - FIRST_HUE + 360) % 360 / 360;
+  const [x, y] = point(turn, OUTER - white / 100 * (OUTER - INNER));
+  Object.assign($('handle').style, {left: x / 4 + '%', top: y / 2 + '%', background: `rgb(${rgb(hue, white)})`});
+
+  const warmth = warmthOf(state);
+  const tone = warmth === null ? '' : warmth > 5 ? 'Warm' : warmth < -5 ? 'Cool' : 'Neutral';
+  $('warmth').value = warmth ?? 0;
+  $('warmthValue').value = tone;
+
+  const hueName = HUES[Math.round(hue / 30) % 12];
+  let title = preset >= 0 ? SWATCHES[preset][0] + (preset > 0 && preset <= WHITES.length ? ' white' : '') : tone ? tone + ' white' : white > 85 ? 'White' : white > 35 ? 'Pale ' + hueName.toLowerCase() : hueName;
+  $('dome').ariaValueNow = hue;
+  $('dome').ariaValueText = title;
+
+  clearInterval(timer);
+  const running = effects.find(e => e.id === effect);
+  root.classList.toggle('cycling', !!running);
+  if (running) {
+    const colors = running.colors.map(c => COLORS[c]);
+    if (colors.length === 1) colors.push(DARK);
+    let i = 0;
+    const step = () => root.style.setProperty('--light', colors[i++ % colors.length]);
+    step();
+    // The preview always changes slowly: a strobe on screen can trigger seizures.
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) timer = setInterval(step, 1500);
+    title = `${running.tab} ${running.label.toLowerCase()}`;
+  } else {
+    root.style.setProperty('--light', `rgb(${rgb(hue, white)})`);
+  }
+  if (device === 'keyboard') title = MODES.find(([mode]) => mode === state.mode)[1];
+  if (tab === 'Side lights') {
+    const [style] = state.side;
+    title = !style ? 'Side lights off' : SIDE_STYLES[style]?.[0] ?? 'Steady ' + SIDE_COLORS[style - SIDE_STYLES.length].toLowerCase();
+  }
+  $('name').textContent = on ? title : 'Off';
+}
+
+// Warmth runs from -100 (cool) through 0 (neutral) to 100 (warm). It is null for colors that are not a white.
+function warmthOf({hue, white, effect}) {
+  if (effect) return null;
+  if (white === 100) return 0;
+  const warmth = hue === 30 ? (100 - white) / .7 : hue === 210 ? (white - 100) / .3 : null;
+  return warmth !== null && Math.abs(warmth) <= 100.01 ? Math.round(warmth) : null;
+}
+
+function setColor(change) {
+  Object.assign(state, change, {effect: null, on: true});
+  send('color', rgb(state.hue, state.white));
+  render();
+}
+
+drawDome();
+drawCoil();
+turnLamp();
+requestAnimationFrame(animateKeyboard);
+const swatches = SWATCHES.map(([name, hue, white], i) =>
+  swatch($(i <= WHITES.length ? 'whites' : 'presets'), name, `rgb(${rgb(hue, white)})`, () => setColor({hue, white})));
+swatches[0].id = 'sunset';
+swatch($('whites'), 'Rainbow', band({...RAINBOW, tab: 'Gradient'}), () => {
+  Object.assign(state, {effect: RAINBOW.id, on: true});
+  send();
+  render();
+}).id = 'rainbow';
+for (const button of $('devices').children) button.onclick = () => showDevice(button.value);
+for (const name of ['Color', ...Object.keys(EFFECTS), ...KEYBOARD_TABS]) {
+  const button = document.createElement('button');
+  button.textContent = name;
+  button.onclick = () => showTab(name);
+  $('tabs').append(button);
+}
+
+$('coil').onpointerdown = e => $('coil').setPointerCapture(e.pointerId);
+$('coil').onpointermove = e => {
+  if (!$('coil').hasPointerCapture(e.pointerId)) return;
+  if (device === 'lamp') {
+    lampView.yaw += e.movementX * .012;
+    lampView.pitch = Math.max(-1.3, Math.min(1.3, lampView.pitch + e.movementY * .012));
+    turnLamp();
+  } else {
+    view.goal = null;
+    view.yaw = Math.max(-.8, Math.min(.8, view.yaw - e.movementX * .004));
+    view.pitch = Math.max(.5, Math.min(1.5, view.pitch + e.movementY * .006));
+  }
+};
+$('dome').onpointerdown = e => {
+  $('dome').setPointerCapture(e.pointerId);
+  pickColor(e);
+};
+$('dome').onpointermove = e => {
+  if ($('dome').hasPointerCapture(e.pointerId)) pickColor(e);
+};
+$('dome').onkeydown = e => {
+  const [turn, white] = {ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, -5], ArrowDown: [0, 5]}[e.key] || [];
+  if (turn === undefined) return;
+  e.preventDefault();
+  setColor({hue: (state.hue + turn + 360) % 360, white: Math.max(0, Math.min(100, state.white + white))});
+};
+$('warmth').oninput = e => {
+  const warmth = +e.target.value;
+  setColor(warmth < 0 ? {hue: 210, white: 100 + warmth * .3} : {hue: 30, white: 100 - warmth * .7});
+};
+$('brightness').oninput = e => {
+  state.brightness = +e.target.value;
+  send('brightness', state.brightness);
+  render();
+};
+// The side lights' settings: style, color, brightness, speed
+function setSide(index, value) {
+  state.side = state.side.with(index, value);
+  if (state.side[0] >= SIDE_STYLES.length) state.single = state.side[0];
+  state.on = true;
+  send();
+  render();
+}
+$('sideSingle').onclick = () => setSide(0, state.single ?? SIDE_STYLES.length);
+SIDE_STYLES.forEach(([name, text], style) => {
+  const button = document.createElement('button');
+  const about = document.createElement('small');
+  about.textContent = text;
+  button.append(name, about);
+  button.onclick = () => setSide(0, style);
+  $('sideStyles').append(button);
+});
+SIDE_COLORS.forEach((name, i) => swatch($('sideColors'), 'Steady ' + name.toLowerCase(), COLORS[name], () => setSide(0, SIDE_STYLES.length + i)));
+$('sideBrightness').oninput = e => setSide(2, +e.target.value);
+$('sideSpeed').oninput = e => setSide(3, +e.target.value);
+$('static').onclick = () => {
+  state.mode = 1;
+  setColor({});
+};
+$('speed').oninput = e => {
+  state.speed = +e.target.value;
+  send();
+  render();
+};
+$('power').onclick = () => {
+  state.on = !state.on;
+  send('power', state.on);
+  render();
+};
+
+async function poll() {
+  try {
+    const {connected, power, message} = (await (await fetch('/status')).json())[device];
+    $('message').textContent = message;
+    // The IR remote can switch the strip too. Skip replies that may predate a click here.
+    if (connected && power !== null && power !== state.on && Date.now() - lastSent > 2000) {
+      state.on = power;
+      render();
+    }
+  } catch {
+    $('message').textContent = 'The app has stopped. Close this window and open it again.';
+  }
+  setTimeout(poll, 1000);
+}
+showDevice(localStorage.device || 'strip');
+poll();
+}
+</script>
+</body>
+</html>

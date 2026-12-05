@@ -1,0 +1,2 @@
+# Lets the logged-in user control the keyboard's lighting through its 2.4G dongle.
+SUBSYSTEM=="hidraw", ATTRS{modalias}=="usb:v3554pFA09*in01", TAG+="uaccess"

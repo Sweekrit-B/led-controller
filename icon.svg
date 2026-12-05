@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="hue"><stop stop-color="#0af"/><stop offset=".2" stop-color="#70f"/><stop offset=".38" stop-color="#f06"/><stop offset=".55" stop-color="#f60"/><stop offset=".75" stop-color="#fe0"/><stop offset="1" stop-color="#0e6"/></linearGradient>
+    <filter id="blur" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="8"/></filter>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28"/>
+  <path d="M22 86a42 42 0 0 1 84 0z" fill="url(#hue)" filter="url(#blur)"/>
+  <path d="M22 86a42 42 0 0 1 84 0z" fill="url(#hue)"/>
+  <path d="M52 86a12 12 0 0 1 24 0z" fill="#fff"/>
+</svg>
