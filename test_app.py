@@ -301,6 +301,11 @@ account.ask = lambda url, *_: {"devices": [
     {"id": None, "name": "No ID"}]}
 assert account.devices() == [{"id": "s1", "name": "Living Room", "type": "Speaker", "active": True},
                              {"id": "c2", "name": "Laptop", "type": "Computer", "active": False}]
+# The graph keeps 10 s of sound and gives it as seconds before now.
+app.heard_history.clear()
+for at in (0.0, 5.0, 12.0, 13.0):
+    app.remember(app.heard_history, at, [at])
+assert [at for at, _ in app.heard_history] == [5.0, 12.0, 13.0]
 # Letting a light go ends its sound sync, and it cannot start again until the light is taken back.
 app.queue(*app.parse_command("strip", "sync", True))
 app.set_connection("strip", False)

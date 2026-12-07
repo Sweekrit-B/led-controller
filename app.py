@@ -3,6 +3,7 @@
 With --headless it keeps the connections and the local server without a window, for led-controller.service.
 """
 import asyncio
+import collections
 import json
 import signal
 import sys
@@ -34,6 +35,10 @@ settings = {"style": "spectrum", "from": 260, "to": 340, "mic": False, "smooth":
 SETTINGS_FILE = CHROME_PROFILE / "sound.json"
 account = spotify.Spotify(CHROME_PROFILE / "spotify.json")
 music = {"track": None, "message": ""}  # what Spotify is playing
+# The last HISTORY seconds of sound sync, for the page's graph: what was heard (loudness, bass, mids, treble) and
+# the color sent to the lights, each with its time.monotonic(). Kept in memory only.
+HISTORY = 10
+heard_history, shown_history = collections.deque(), collections.deque()
 calibration = {"state": "idle", "message": "", "until": 0}  # Calibrate measuring the speaker's delay; until: shown till then
 # Whether each Bluetooth light should be held. Disconnecting one lets its phone app or another computer connect.
 wanted = {"strip": True, "lamp": True}
@@ -160,6 +165,19 @@ def sound_failed(message):
         status[name]["sound"] = message
 
 
+def remember(history, now, values):
+    history.append((now, values))
+    while history and history[0][0] < now - HISTORY:
+        history.popleft()
+
+
+def recent_sound():
+    """The graph's data: entries as [seconds before now, values...], oldest first."""
+    now = time.monotonic()
+    ago = lambda history: [[round(at - now, 3), *values] for at, values in history if at >= now - HISTORY]
+    return {"delay": settings["delay"], "heard": ago(heard_history), "shown": ago(shown_history)}
+
+
 async def run_sound():
     """While any light follows sound, listen and color the lights."""
     loop = asyncio.get_running_loop()
@@ -171,6 +189,8 @@ async def run_sound():
         for name in synced:  # sound arrives, so any earlier "Cannot hear" no longer applies
             status[name]["sound"] = ""
         delay.add(now, value)
+        bands = value[1] if value[1] is not None else (0, 0, 0)
+        remember(heard_history, now, [round(value[0] or 0, 3), *(round(float(band), 3) for band in bands)])
         if value[0] is not None:
             heard["loud"] = now
 
@@ -187,7 +207,9 @@ async def run_sound():
                 # Spotify says music is playing, but nothing is heard: it plays elsewhere, such as on a PS5.
                 drifting = bool(track) and now - heard["loud"] > 2
                 value = delay.value(now, settings["delay"])
-                show_sound(painter.step(value, settings, track and track["colors"], drifting, now))
+                color = painter.step(value, settings, track and track["colors"], drifting, now)
+                remember(shown_history, now, list(color))
+                show_sound(color)
             else:
                 painter = sound.Painter()  # so that the next time fades in from dim
             await asyncio.sleep(sound.STEP)
@@ -401,6 +423,8 @@ class Handler(BaseHTTPRequestHandler):
             sounds = {**settings, **music, "connected": account.connected,
                       "calibration": {"state": shown["state"], "message": shown["message"]}}
             self.reply(200, json.dumps({**status, "music": sounds}).encode())
+        elif url.path == "/sound":
+            self.reply(200, json.dumps(recent_sound()).encode())
         elif url.path == "/spotify/player":
             self.reply(200, json.dumps(player()).encode())
         elif url.path == "/spotify/callback":
