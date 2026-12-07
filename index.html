@@ -144,23 +144,35 @@ input::-webkit-slider-thumb { appearance: none; width: 36px; height: 24px; margi
 #sound button { height: 36px; padding: 0 12px; border-radius: 12px; background: rgb(255 255 255 / .06); font-size: 13px; }
 #sound [aria-pressed=true] { background: #fff; color: #000; font-weight: 600; }
 #styles { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
-#listen { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-#mic, #calibrate { flex: none; }
-#styleHelp, #spotify p { color: var(--soft); font-size: 12.5px; overflow-wrap: anywhere; }
+#listen { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#styleHelp, #spotify p, #account p, #calibration { color: var(--soft); font-size: 12.5px; overflow-wrap: anywhere; }
 #range input { --track: linear-gradient(90deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); }
 #range .slider { grid-template-columns: 52px minmax(0, 1fr); }
 #range input::-webkit-slider-thumb { background: var(--thumb); border: 3px solid #fff; }
-#spotify { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid rgb(255 255 255 / .1); }
+#spotify { display: grid; gap: 8px; }
+#nowPlaying { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; grid-template-rows: auto 3px; gap: 8px 12px; align-items: center; padding: 8px; border-radius: 16px; background: rgb(255 255 255 / .06); color: inherit; text-decoration: none; }
+#nowPlaying[hidden] { display: none; }
+#nowPlaying:hover { background: rgb(255 255 255 / .1); }
+#art { width: 56px; height: 56px; border-radius: 8px; object-fit: cover; background: var(--raised); }
+#song { display: grid; min-width: 0; }
+#song > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#songName { font-size: 14px; font-weight: 600; }
+#songArtists { font-size: 13px; color: #ddd; }
+#songMeta, #openSpotify { font-size: 11.5px; color: var(--soft); }
+#openSpotify { align-self: start; }
+#progress { grid-column: 1 / -1; height: 3px; border-radius: 2px; background: rgb(255 255 255 / .12); overflow: hidden; }
+#progress i { display: block; width: 0; height: 100%; background: #1ed760; }
 #signIn, #account { display: flex; gap: 8px; align-items: center; }
 #clientId { flex: 1; height: 36px; padding: 0 12px; border: 1px solid rgb(255 255 255 / .15); border-radius: 12px; background: #000; font-size: 13px; }
-#account { justify-content: space-between; }
-#track { color: #fff; font-size: 13px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#account { justify-content: space-between; padding-top: 8px; border-top: 1px solid rgb(255 255 255 / .1); }
 #cover { display: flex; gap: 6px; }
 #scope { display: grid; gap: 6px; margin: 0; }
 #scopeCanvas { display: block; width: 100%; height: 132px; border-radius: 12px; background: rgb(255 255 255 / .04); }
 #scope figcaption { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--soft); font-size: 11.5px; }
 #scope .key::before { content: ""; display: inline-block; width: 12px; margin: 0 5px 3px 0; border-top: 2px solid var(--key); vertical-align: middle; }
 #scope .key.dashed::before { border-top-style: dashed; }
+#scope .key.mark::before { width: 0; height: 11px; margin-bottom: 0; border-top: 0; border-left: 2px solid var(--key); }
+#scope .key.mark.dotted::before { border-left-style: dotted; }
 #cover i { width: 18px; height: 18px; border-radius: 50%; }
 
 @media (min-width: 820px) {
@@ -212,26 +224,32 @@ input::-webkit-slider-thumb { appearance: none; width: 36px; height: 24px; margi
     </div>
     <div id="options"></div>
     <div id="sound">
+      <div id="spotify">
+        <a id="nowPlaying" target="_blank" rel="noopener" hidden>
+          <img id="art" alt="">
+          <span id="song"><b id="songName"></b><span id="songArtists"></span><small id="songMeta"></small></span>
+          <small id="openSpotify">Open in Spotify</small>
+          <span id="progress"><i></i></span>
+        </a>
+        <p id="spotifyHelp">Spotify: paste the Client ID of your own developer app. Steps are in README.md.</p>
+        <div id="signIn"><input id="clientId" aria-label="Spotify Client ID" placeholder="Client ID" autocomplete="off" spellcheck="false"><button id="connect">Connect</button></div>
+      </div>
       <figure id="scope">
-        <canvas id="scopeCanvas" role="img" aria-label="The last 10 seconds of sound sync: loudness, bass, mids and treble, and the color sent to the lights"></canvas>
-        <figcaption><span class="key" style="--key: #fff">Loudness</span><span class="key dashed" style="--key: #ffb347">Light</span><span class="key" style="--key: #ff5a5a">Bass</span><span class="key" style="--key: #5ad17a">Mids</span><span class="key" style="--key: #5a8cff">Treble</span><span>Colors sent, below</span></figcaption>
+        <canvas id="scopeCanvas" role="img" aria-label="The last 10 seconds of sound sync: the song's level, the light's brightness, the build-up meter, drops and new parts, and the colors sent to the lights"></canvas>
+        <figcaption><span class="key" style="--key: #fff">Song level</span><span class="key dashed" style="--key: #ffb347">Light</span><span class="key" style="--key: #b48cff">Build-up</span><span class="key mark" style="--key: #fff">Drop</span><span class="key mark dotted" style="--key: #fff">New part</span></figcaption>
       </figure>
       <div id="styles" role="group" aria-label="Colors for sound sync">
         <button value="spectrum">Spectrum</button><button value="range">Color range</button><button value="cover">Album cover</button>
       </div>
-      <div id="listen"><p id="styleHelp"></p><button id="mic" title="Listen to the room, for music that plays on another device">Use microphone</button><button id="calibrate" title="Plays clicks through the speaker for about 15 s; the microphone hears when they arrive and sets Delay">Calibrate delay</button></div>
-      <p id="calibration" role="status" hidden></p>
+      <p id="styleHelp"></p>
+      <div id="cover" aria-label="Colors from the cover"></div>
       <div id="range">
         <div class="slider"><label for="from">From</label><input type="range" id="from" max="359"></div>
         <div class="slider"><label for="to">To</label><input type="range" id="to" max="359"></div>
       </div>
-      <div id="spotify">
-        <p id="spotifyHelp">Spotify: paste the Client ID of your own developer app. Steps are in README.md.</p>
-        <div id="signIn"><input id="clientId" aria-label="Spotify Client ID" placeholder="Client ID" autocomplete="off" spellcheck="false"><button id="connect">Connect</button></div>
-        <div id="account"><p id="spotifyState"></p><button id="disconnect">Disconnect</button></div>
-        <a id="track" target="_blank" rel="noopener"></a>
-        <div id="cover" aria-label="Colors from the cover"></div>
-      </div>
+      <div id="listen"><button id="mic" title="Listen to the room, for music that plays on another device">Use microphone</button><button id="calibrate" title="Plays clicks through the speaker for about 15 s; the microphone hears when they arrive and sets Delay">Calibrate delay</button></div>
+      <p id="calibration" role="status" hidden></p>
+      <div id="account"><p id="spotifyState"></p><button id="disconnect">Disconnect Spotify</button></div>
     </div>
     <div id="side">
       <div id="sideStyles" role="group" aria-label="Side light style"></div>
@@ -815,17 +833,33 @@ function showMusic() {
   const {connected, track, message} = music;
   $('spotifyHelp').hidden = $('signIn').hidden = connected;
   $('account').hidden = !connected;
-  $('spotifyState').textContent = message || (track ? `Playing on ${track.device}` : 'Spotify connected. Songs show while sound sync is on.');
-  // Spotify requires a link back with its track details
-  $('track').hidden = !track;
-  $('track').textContent = track ? `${track.title} (open in Spotify)` : '';
-  if (track?.url.startsWith('https://open.spotify.com/')) $('track').href = track.url;
-  else $('track').removeAttribute('href');
+  $('spotifyState').textContent = message || (track ? 'Spotify connected' : 'Spotify connected. The song shows while sound sync is on.');
+  // Spotify requires its content to link back to Spotify.
+  $('nowPlaying').hidden = !track;
+  if (track) {
+    $('songName').textContent = track.name ?? track.title;
+    $('songArtists').textContent = track.artists ?? '';
+    $('songMeta').textContent = [track.album, track.device && `on ${track.device}`].filter(Boolean).join(' · ');
+    if (track.image?.startsWith('https://i.scdn.co/') && $('art').src !== track.image) $('art').src = track.image;
+    if (track.url.startsWith('https://open.spotify.com/')) $('nowPlaying').href = track.url;
+    else $('nowPlaying').removeAttribute('href');
+    if (track.progress !== songProgress.from) Object.assign(songProgress, {from: track.progress, at: Date.now()});
+  }
+  showProgress();
+  $('cover').hidden = music.style !== 'cover';
   $('cover').replaceChildren(...(track?.colors ?? []).map(color => {
     const dot = document.createElement('i');
     dot.style.background = `rgb(${color})`;
     return dot;
   }));
+}
+
+// Spotify is asked every few seconds; in between, the bar moves on by the clock.
+const songProgress = {from: null, at: 0};
+function showProgress() {
+  const track = music.track;
+  const shown = track?.duration ? Math.min(1, (songProgress.from + Date.now() - songProgress.at) / track.duration) : 0;
+  $('progress').firstChild.style.width = `${shown * 100}%`;
 }
 
 function setMusic(change) {
@@ -878,6 +912,7 @@ async function readScope() {
   if (tab === 'Sound' && !document.hidden) {
     try {
       scope = await (await fetch('/sound')).json();
+      showProgress();
     } catch {
       scope = null;
     }
@@ -909,25 +944,38 @@ function drawScope() {
     c.fillText('Turn on Sound sync to see the sound here', width / 2, height / 2);
     return;
   }
-  const line = (rows, value, color, lineWidth, dash = []) => {
+  // Heard rows: [ago, song level, bass, mids, treble, build-up, drops, new parts, gap]. Older servers send fewer.
+  const heard = scope.heard;
+  const line = (rows, value, color, lineWidth, dash = [], fill = null) => {
     c.strokeStyle = color; c.lineWidth = lineWidth; c.setLineDash(dash);
     c.beginPath();
     rows.forEach((row, k) => (k ? c.lineTo : c.moveTo).call(c, x(row[0]), y(value(row))));
     c.stroke();
     c.setLineDash([]);
-  };
-  line(scope.heard, row => row[2], 'rgb(255 90 90 / .45)', 1);
-  line(scope.heard, row => row[3], 'rgb(90 209 122 / .45)', 1);
-  line(scope.heard, row => row[4], 'rgb(90 140 255 / .45)', 1);
-  line(scope.heard, row => row[1], '#fff', 2);
-  line(scope.shown, row => Math.max(row[1], row[2], row[3]) / 255, '#ffb347', 1.5, [4, 3]);
-  // Peaks: the loudest moments, which drive the light brightest.
-  c.fillStyle = '#fff';
-  scope.heard.forEach((row, k) => {
-    const [before, after] = [scope.heard[k - 1]?.[1] ?? 0, scope.heard[k + 1]?.[1] ?? 0];
-    if (row[1] > .75 && row[1] >= before && row[1] > after) {
-      c.beginPath(); c.arc(x(row[0]), y(row[1]), 2.5, 0, 2 * Math.PI); c.fill();
+    if (fill) {
+      c.lineTo(x(rows.at(-1)[0]), y(0)); c.lineTo(x(rows[0][0]), y(0)); c.closePath();
+      c.fillStyle = fill; c.fill();
     }
+  };
+  // The gap before a drop, shaded.
+  c.fillStyle = 'rgb(180 140 255 / .12)';
+  heard.forEach((row, k) => {
+    if (row[8]) c.fillRect(x(row[0]), top, x(heard[k + 1]?.[0] ?? 0) - x(row[0]) + 1, graph);
+  });
+  line(heard, row => row[5] ?? 0, '#b48cff', 1.5, [], 'rgb(180 140 255 / .18)');
+  line(heard, row => row[1], '#fff', 2, [], 'rgb(255 255 255 / .06)');
+  line(scope.shown, row => Math.max(row[1], row[2], row[3]) / 255, '#ffb347', 1.5, [4, 3]);
+  // Drops and new parts of the song, where their counts go up.
+  c.font = '11px system-ui, sans-serif'; c.textAlign = 'left'; c.fillStyle = '#fff';
+  heard.forEach((row, k) => {
+    const before = heard[k - 1];
+    if (!before || row[6] === undefined) return;
+    const drop = row[6] > before[6], part = row[7] !== before[7];
+    if (!drop && !part) return;
+    c.strokeStyle = '#fff'; c.lineWidth = drop ? 2 : 1; c.setLineDash(drop ? [] : [2, 3]);
+    c.beginPath(); c.moveTo(x(row[0]), top); c.lineTo(x(row[0]), top + graph); c.stroke();
+    c.setLineDash([]);
+    c.fillText(drop ? 'Drop' : 'New part', Math.min(x(row[0]) + 4, width - 52), top + graph - 4);
   });
   scope.shown.forEach(([ago, r, g, b], k) => {
     c.fillStyle = `rgb(${r},${g},${b})`;

@@ -157,20 +157,21 @@ spectrum = {"style": "spectrum", "from": 0, "to": 120, "smooth": 50}
 
 def painted(samples, settings=spectrum, cover=None, drifting=False, seconds=0, steps=20):
     mixer, painter = sound.Mixer(), sound.Painter()
-    heard = (None, None) if samples is None else mixer.step(samples)
+    heard = (None, None, None) if samples is None else [mixer.step(samples) for _ in range(12)][-1]
     return [painter.step(heard, settings, cover, drifting, seconds) for _ in range(steps)][-1]
 
 
 for hertz, strongest in ((80, 0), (800, 1), (5000, 2)):
     color = painted(tone(hertz))
-    assert color.index(max(color)) == strongest and max(color) > 240, (hertz, color)
+    assert color.index(max(color)) == strongest and max(color) > 4 * sorted(color)[1], (hertz, color)
 # A color range from red to green: low sounds are red, high sounds are green.
 ranged = {**spectrum, "style": "range"}
 low, high = painted(tone(80), ranged), painted(tone(5000), ranged)
-assert low[0] > 240 and low[1] < 40 and high[1] > 240 and high[0] < 40, (low, high)
-assert painted(tone(80), {**ranged, "style": "cover"}, [(0, 0, 255)])[2] > 240
-# Quiet playback still counts, silence is dim, and music playing elsewhere is bright.
-assert max(painted(tone(80) * 0.0006)) > 240
+assert low[0] > 6 * low[1] and high[1] > 6 * high[0], (low, high)
+covered = painted(tone(80), {**ranged, "style": "cover"}, [(0, 0, 255)])
+assert covered[2] > 6 * max(covered[:2]), covered
+# Quiet playback still counts: a steady sound is this song's typical level, brighter than silence.
+assert max(painted(tone(80) * 0.0006)) > 100
 assert max(painted(None)) < 100 and max(painted(None, drifting=True)) > 190
 # Loud and silent in turns, as fast as possible, never makes the brightness jump.
 mixer, painter = sound.Mixer(), sound.Painter()
@@ -191,14 +192,74 @@ assert steps_per_flash * sound.STEP > 1 / 3  # fewer than 3 flashes a second
 mixer, painter = sound.Mixer(), sound.Painter()
 colors = [painter.step(mixer.step(tone(80 if i < 20 else 5000)), spectrum, None, False, 0) for i in range(45)]
 assert max(abs(x - y) for a, b in zip(colors, colors[1:]) for x, y in zip(a, b)) < 0.25 * 255
-assert colors[19][0] > 240 and colors[-1][2] > 240
+assert colors[19][0] > 4 * max(colors[19][1:]) and colors[-1][2] > 4 * max(colors[-1][:2]), (colors[19], colors[-1])
 
 # The microphone: a quiet room's noise is silence, and music above it counts, also when it never pauses.
 mixer = sound.Mixer(room=True)
-assert all(mixer.step(tone(80) * 0.004) == (None, None) for _ in range(50))
+assert all(mixer.step(tone(80) * 0.004)[0] is None for _ in range(50))
 assert mixer.step(tone(80) * 0.05)[0] is not None
 mixer = sound.Mixer(room=True)
 assert all(mixer.step(tone(80) * 0.05)[0] is not None for _ in range(2000))
+
+# A song: verse, a build-up (snare roll speeding up, a riser, no bass), a silent beat, a drop, a quiet breakdown, a
+# second build-up and a half-time drop (fewer beats than its build-up). A loud master, so loudness alone barely changes.
+R, BEAT, noisy = sound.RATE, 60 / 128, np.random.default_rng(3)
+pad = lambda seconds, gain: gain * np.sin(2 * np.pi * 220 * np.arange(int(seconds * R)) / R)
+kick_t = np.arange(int(0.15 * R)) / R
+kick = np.sin(2 * np.pi * (50 + 80 * np.exp(-kick_t * 30)) * kick_t) * np.exp(-kick_t * 20)
+snare = noisy.normal(0, 1, int(0.08 * R)) * np.exp(-np.arange(int(0.08 * R)) / 960) * 0.5
+
+
+def place(track, sample, times, gain=1.0):
+    for at in times:
+        i = int(at * R)
+        track[i:i + len(sample)] += gain * sample[:len(track[i:i + len(sample)])]
+
+
+def groove(seconds, kick_gain, bass_gain, half=False):
+    track, every = pad(seconds, 0.06), BEAT * (2 if half else 1)
+    place(track, kick, np.arange(0, seconds, every), kick_gain)
+    place(track, snare, np.arange(every, seconds, every * 2), 0.6)
+    return track + bass_gain * np.sign(np.sin(2 * np.pi * 55 * np.arange(len(track)) / R))
+
+
+def build_up(seconds):
+    track, at = pad(seconds, 0.07), 0.0
+    while at < seconds:
+        place(track, snare, [at], 0.25 + 0.6 * at / seconds)
+        at += BEAT / 2 ** min(3, int(4 * at / seconds))
+    riser = noisy.normal(0, 1, len(track))
+    for _ in range(3):
+        riser = np.diff(riser, prepend=0)
+    return track + (np.arange(len(track)) / len(track)) ** 2 * 0.06 * riser
+
+
+parts = [groove(16, 0.35, 0.05), build_up(16), np.zeros(int(BEAT * R)), groove(12, 0.8, 0.35), pad(16, 0.1),
+         build_up(12), groove(8, 0.8, 0.35, half=True)]
+starts = np.cumsum([0] + [len(part) / R for part in parts])
+song = np.tanh(np.concatenate(parts) * 1.5) * 0.7
+size = int(R * sound.STEP)
+mixer, painter = sound.Mixer(), sound.Painter()
+heard, shown = [], []
+for k in range(len(song) // size):
+    heard.append(mixer.step(np.repeat(song[k * size:(k + 1) * size, None], 2, axis=1)))
+    shown.append(max(painter.step(heard[-1], {**spectrum, "smooth": 0}, None, False, k * sound.STEP)))
+at = lambda seconds: int(seconds / sound.STEP)
+drops = [k * sound.STEP for k in range(1, len(heard)) if heard[k][2]["drops"] > heard[k - 1][2]["drops"]]
+assert len(drops) == 2 and abs(drops[0] - starts[3]) < 0.2 and abs(drops[1] - starts[6]) < 0.2, (drops, starts)
+assert any(moment["gap"] for _, _, moment in heard[at(starts[2]):at(starts[3])])  # the silent beat before the drop
+assert max(moment["build"] for _, _, moment in heard[at(starts[2]) - 24:at(starts[2])]) > 0.4
+assert max(moment["build"] for _, _, moment in heard[:at(starts[1])]) < 0.3  # a verse is not a build-up
+assert np.mean([moment["calm"] for _, _, moment in heard[at(starts[4]) + 24:at(starts[5])]]) > 0.9  # the breakdown
+assert heard[at(starts[5]) - 1][2]["sections"] >= 3  # new parts at the build-up, the drop and the breakdown
+# The light rises through the build-up, nearly goes dark in the gap, flashes on the drop and dims in the breakdown.
+assert np.mean(shown[at(starts[2]) - 24:at(starts[2])]) > np.mean(shown[at(starts[1]):at(starts[1]) + 48]) + 40
+assert min(shown[at(starts[2]):at(starts[3]) + 1]) < 0.3 * 255 and max(shown[at(starts[3]):at(starts[3]) + 12]) > 250
+assert np.mean(shown[at(starts[4]) + 48:at(starts[5])]) < 0.25 * 255
+# A pause starts a new song: its level is not measured against the last one.
+mixer.step(np.zeros((size, 2)))
+assert all(mixer.step(np.zeros((size, 2)))[0] is None for _ in range(sound.steps(sound.FRESH)))
+assert mixer.typical == {} and mixer.drops == 2
 
 assert app.settings["mic"] is False
 assert app.parse_settings({"mic": True})["mic"] is True
@@ -252,9 +313,9 @@ for i in range(40):  # 12 steps a second for about 3.3 s
     held.add(i / 12, (i, None))
 assert held.value(39 / 12, 0) == (39, None)
 assert held.value(39 / 12, 2000) == (15, None)  # 2 s earlier: step 15
-assert held.value(1.0, 2000) == (None, None)  # before anything was heard
+assert held.value(1.0, 2000) == (None, None, None)  # before anything was heard
 held.add(100, (99, None))
-assert held.value(100, 2000) == (None, None)  # a 2 s old moment fell in a silent gap
+assert held.value(100, 2000) == (None, None, None)  # a 2 s old moment fell in a silent gap
 for bad in [{"style": "strobe"}, {"from": 360}, {"to": "x"}, {"other": 1}, {"mic": "yes"}, {"smooth": 101}, {"smooth": -1}, {"delay": -1}, {"delay": 5001}]:
     try:
         app.parse_settings(bad)

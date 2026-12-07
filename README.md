@@ -63,7 +63,7 @@ or another computer connect, and **Connect** to take it back. Disconnecting also
 ## Lights that follow sound
 
 Press **Sound sync** (**Sound** in a narrow window) on the strip or lamp screen. The light then changes with whatever
-this computer is playing, such as Spotify, a game or a video, and louder is brighter. It listens to the default sound
+this computer is playing, such as Spotify, a game or a video. It listens to the default sound
 output, not the microphone (unless you turn that on, below), and nothing is recorded. Choosing a color or effect, or using the power switch, ends it.
 
 Choose the colors on the **Sound** tab. Both lights share this choice.
@@ -75,7 +75,23 @@ Choose the colors on the **Sound** tab. Both lights share this choice.
   black and dark grey are left out, and a cover that is all black or grey gives pure white. Needs Spotify (below).
   Without a song it looks like Spectrum.
 
-Brightness and color fade in and out instead of jumping, and the light never goes fully dark. This also keeps it from
+The light follows the shape of the song, not only its loudness:
+
+- **Brightness** compares the sound with the song's typical loud level, which rises within seconds and falls over half
+  a minute. Bass and beats count as much as loudness, because loud modern masters barely change in loudness from verse
+  to drop. Quiet breakdowns stay dim, and each beat adds a pulse.
+- **Build-ups** are found when beats come faster, the sound rises in pitch (risers) and gets stronger over 8 seconds.
+  The color then washes toward white.
+- **The gap before a drop**, a silent or nearly silent moment after a build-up, nearly darkens the light.
+- **The drop** is the bass coming back after a build-up, also in half-time drops with fewer beats. The light flashes
+  white and to full brightness.
+- **A new part of the song** (a sound unlike the seconds before) moves Album cover on to its next color at once.
+- **A new song**, from Spotify or after 3 seconds of silence, is measured against itself, not the last one.
+
+The **Sound** tab graphs the last 10 seconds: the song's level, the light, the build-up meter and lines at drops and
+new parts. It also shows the song Spotify is playing, with a link to it in Spotify.
+
+Brightness and color fade in and out instead of jumping, and the light never goes fully dark except in the gap before a drop. This also keeps it from
 flashing, which can trigger seizures.
 
 The **Smooth** slider, below Brightness on the **Sound** tab, sets how gentle this is. Higher values fade more slowly,

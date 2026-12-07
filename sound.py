@@ -38,35 +38,173 @@ def junk(samples):
     return float(np.abs(samples).max()) > 1.0
 
 
+def ease(old, new, seconds):
+    """One step of a moving average that follows `new` over about `seconds`."""
+    return new if old is None else old + (new - old) * min(1.0, STEP / seconds)
+
+
+def steps(seconds):
+    return int(round(seconds / STEP))
+
+
+# Log-spaced bands for spectral flux, the build-up meter and section changes: closer to how pitch is heard than FFT bins.
+EDGES = np.geomspace(30, 12000, 17)
+TYPICAL = (8, 30)  # seconds for the song's typical loud level to rise to a louder part, and to fall in a quiet one
+FRESH = 3  # seconds of silence after which the next sound counts as a new song
+COOLDOWN = 8  # seconds between drops, and between section changes
+
+
 class Mixer:
-    """What is in the sound: how loud it is, and how much of it is bass, mids and treble."""
+    """What is in the sound: how intense it is for this song, how much of it is bass, mids and treble, and where the
+    song is (beats, build-ups, the gap before a drop, the drop, quiet breakdowns and new sections)."""
 
     def __init__(self, room=False):
         self.noise = ROOM_NOISE if room else None  # a microphone is never exactly silent
-        self.loudest = SILENCE
         self.peaks = np.full(3, 1e-9)
+        self.drops = self.sections = 0  # counts, so that a step that is skipped or shown twice still shows each once
+        self.restart()
+
+    def restart(self):
+        """Forget the song: its typical level and where it is. Called when the track changes or after a pause."""
+        self.fast, self.typical = {}, {}
+        self.history = collections.deque(maxlen=steps(8))  # (beats in the last 2 s, centroid, drive, bass, build)
+        self.fluxes = collections.deque(maxlen=steps(1))
+        self.colors = collections.deque(maxlen=steps(6))  # log band energies, for section changes
+        self.novelty = collections.deque(maxlen=steps(30))
+        self.beats = collections.deque()  # step numbers of recent beats
+        self.count = self.quiet = self.heard = 0  # steps, quiet steps in a row, and steps with sound
+        self.last_beat = self.last_drop = self.last_section = -10 ** 6
+        self.previous = None
+        self.pulse = self.build = 0.0
+        self.calm = 0
+
+    def moment(self, gap=False):
+        return {"pulse": round(self.pulse, 3), "build": round(self.build, 3), "gap": gap,
+                "calm": self.calm >= steps(2), "drops": self.drops, "sections": self.sections}
 
     def step(self, samples):
-        """samples: frames x channels, from -1 to 1. Returns (loudness, bands) from 0 to 1, or (None, None) for silence."""
+        """samples: frames x channels, from -1 to 1. Returns (intensity, bands, moment): intensity and bands from 0
+        to 1, or None for silence, and moment from moment()."""
+        self.count += 1
         mono = samples.mean(axis=1)
         loudness = float(np.sqrt(np.mean(mono ** 2)))
-        if loudness <= SILENCE:
-            return None, None
-        if self.noise is not None:
+        silent = loudness <= SILENCE
+        if self.noise is not None and not silent:
             # Follow the quietest recent level down at once and up slowly, but never above ROOM_NOISE.
             self.noise = min(loudness, self.noise * 1.002, ROOM_NOISE)
-            if loudness <= self.noise * 1.5:
-                return None, None
+            silent = loudness <= self.noise * 1.5
+        recent_build = max((row[4] for row in list(self.history)[-steps(3):]), default=0)
+        if silent:
+            self.quiet += 1
+            if self.quiet >= steps(FRESH):
+                self.restart()
+                self.quiet = steps(FRESH)
+            # Silence in a build-up is the gap before the drop: keep the build-up, and dim.
+            return None, None, self.moment(gap=recent_build > 0.4 and self.quiet < steps(2))
+        self.quiet = 0
+        self.heard += 1
+
         spectrum = np.abs(np.fft.rfft(mono * np.hanning(len(mono))))
         frequencies = np.fft.rfftfreq(len(mono), 1 / RATE)
         bands = np.array([np.sqrt(np.sum(spectrum[(frequencies >= low) & (frequencies < high)] ** 2)) for low, high in BANDS])
+        power = spectrum ** 2
+        logs = np.log10(np.array([power[(frequencies >= low) & (frequencies < high)].sum()
+                                  for low, high in zip(EDGES, EDGES[1:])]) + power.sum() * 1e-4 + 1e-20)  # bands 40 dB down are noise
+        centroid = float(np.log2(np.sum(frequencies * power) / max(power.sum(), 1e-20) + 1))
+        # Spectral flux: how much the spectrum got louder since the last step, band by band. Beats are its peaks.
+        flux = 0.0 if self.previous is None else float(np.maximum(logs - self.previous, 0).sum())
+        self.previous = logs
+
+        # Each measure against this song's typical loud level, which rises within seconds and falls over a minute:
+        # a build-up then rises toward the drop, and a long quiet breakdown stays dim.
+        ratios = {}
+        for name, value in (("loudness", loudness), ("bass", float(bands[0])), ("flux", flux)):
+            self.fast[name] = ease(self.fast.get(name), value, 0.5)
+            old = self.typical.get(name, 0.0)
+            if self.heard < steps(3):
+                # Start from the loudest of the first seconds, not from one moment that may be quiet. A song usually
+                # starts quieter than its loud parts.
+                self.typical[name] = max(old, self.fast[name] * 1.2)
+            else:
+                self.typical[name] = ease(old, self.fast[name], TYPICAL[0] if self.fast[name] > old else TYPICAL[1])
+            # Capped, as a nearly steady sound (a pad) has almost no flux to compare with.
+            ratios[name] = min(2.0, self.fast[name] / max(self.typical[name], 1e-12))
+        # Loud modern masters barely change in loudness from verse to drop; their bass and beats do.
+        drive = 0.4 * ratios["loudness"] + 0.4 * ratios["bass"] + 0.2 * ratios["flux"]
+        intensity = float(np.clip((drive - 0.3) / 0.9, 0, 1) ** 1.5)  # the typical level is 0.7: louder parts stand out
+
+        # Beats: flux well above the last second's median.
+        typical_flux = self.typical["flux"]
+        if (len(self.fluxes) >= 4 and flux > max(0.5, 1.5 * np.median(self.fluxes) + 0.3 * typical_flux)
+                and self.count - self.last_beat >= 3):
+            self.last_beat = self.count
+            self.beats.append(self.count)
+            self.pulse = 1.0
+        else:
+            self.pulse *= 0.6
+        self.fluxes.append(flux)
+        while self.beats and self.beats[0] < self.count - steps(2):
+            self.beats.popleft()
+
+        # The build-up meter: beats coming faster (snare rolls), brightness rising (risers), more energy, less bass.
+        score = 0.0
+        if len(self.history) == self.history.maxlen:
+            # Rising in both halves of the last 8 s: a build-up grows steadily, a new part only steps up once.
+            then, middle = self.history[0], self.history[len(self.history) // 2]
+            now = (len(self.beats), centroid, drive)
+
+            def rise(k, scale, relative):
+                halves = [(b[k] / max(a[k], 1e-9) - 1 if relative else b[k] - a[k]) for a, b in ((then, middle), (middle, now))]
+                return float(np.clip(min(halves) / scale, 0, 1))
+
+            faster = rise(0, 0.25, True) if then[0] >= 2 else 0.0
+            brighter = rise(1, 0.25, False)
+            stronger = rise(2, 0.2, True)
+            thinner = np.clip((0.7 - ratios["bass"]) / 0.5, 0, 1)
+            # A build-up rises in pitch as it gets busier or stronger. A part that only starts louder (a verse) or
+            # only loses bass (a breakdown) is not one.
+            score = min(1.0, max(faster, stronger) * (0.3 + 0.7 * brighter) * (1 + 0.5 * thinner))
+        # Quick to rise and slow to fall: the end of a snare roll is too fast to count as more beats, yet still builds.
+        self.build = ease(self.build, score, 1.5 if score > self.build else 6)
+
+        # The drop: after a build-up, the bass comes back. This keys on bass, not beats, because a half-time drop
+        # has fewer beats than its build-up.
+        bass_then = min((row[3] for row in list(self.history)[-steps(1):]), default=None)
+        if (recent_build > 0.4 and bass_then is not None and bands[0] > 0.8 * self.typical["bass"] and bands[0] > 2.5 * bass_then
+                and self.count - self.last_drop >= steps(COOLDOWN)):
+            self.drops += 1
+            self.sections += 1
+            self.last_drop = self.last_section = self.count
+            self.build = 0.0
+            self.history.clear()
+        else:
+            self.history.append((len(self.beats), centroid, drive, float(bands[0]), self.build))
+
+        # Section changes: the last 2 s sound unlike the 4 s before, by much more than usual for this song.
+        self.colors.append(logs)
+        if len(self.colors) == self.colors.maxlen:
+            recent, before = (np.mean(list(self.colors)[i], axis=0) for i in (slice(-steps(2), None), slice(None, -steps(2))))
+            recent, before = (x - x.mean() for x in (recent, before))
+            change = 1 - float(recent @ before / max(np.linalg.norm(recent) * np.linalg.norm(before), 1e-12))
+            # Median and spread of the usual change, which earlier section changes do not inflate as a standard deviation would.
+            usual = np.median(self.novelty) if self.novelty else 0.0
+            spread = np.median(np.abs(np.array(self.novelty) - usual)) if self.novelty else 0.0
+            if (len(self.novelty) >= steps(10) and change > max(0.2, usual + 8 * spread) and self.count - self.last_section >= steps(COOLDOWN)):
+                self.sections += 1
+                self.last_section = self.count
+            self.novelty.append(change)
+
+        # A breakdown: quiet for this song, and not building.
+        self.calm = self.calm + 1 if intensity < 0.3 and self.build < 0.3 else 0
+
         # Compare with recent peaks, so the volume setting and the style of music do not matter much.
         self.peaks = np.maximum(bands, self.peaks * 0.99)
-        self.loudest = max(loudness, self.loudest * 0.99)
         shares = bands / np.maximum(self.peaks, self.peaks.max() * 0.1)
         # Take out most of what the bands have in common, or every sound looks the same.
         shares = shares - 0.8 * shares.min()
-        return (loudness / self.loudest) ** 2, shares / max(shares.max(), 1e-9)
+        # The gap before a drop is often a quiet echo, not silence.
+        gap = recent_build > 0.4 and loudness < 0.25 * self.typical["loudness"]
+        return intensity, shares / max(shares.max(), 1e-9), self.moment(gap)
 
 
 class Delay:
@@ -81,12 +219,12 @@ class Delay:
             self.heard.popleft()
 
     def value(self, now, delay_ms):
-        """What was heard delay_ms before now, or (None, None) if nothing was heard then."""
+        """What was heard delay_ms before now, or (None, None, None) if nothing was heard then."""
         then = now - delay_ms / 1000
         for at, value in reversed(self.heard):
             if at <= then:
-                return value if then - at < 0.5 else (None, None)
-        return None, None
+                return value if then - at < 0.5 else (None, None, None)
+        return None, None, None
 
 
 def fading(smooth):
@@ -104,19 +242,43 @@ class Painter:
     def __init__(self):
         self.color = np.array([1.0, 0.2, 0.0])
         self.level = None  # starts at the floor
+        self.seen = None  # the Mixer's (drops, sections) counts last shown
+        self.flash = 0  # steps left of a drop's flash
+        self.turn, self.since = 0, None  # the cover color shown, and since when
 
     def step(self, heard, settings, cover, drifting, seconds):
         """heard: from Mixer.step. cover: colors of the album cover. drifting: music plays where it cannot be heard."""
-        loudness, bands = heard
+        intensity, bands, moment = heard
+        moment = moment or {}
         fade = fading(settings["smooth"])
         floor = fade["floor"]
         if self.level is None:
             self.level = floor
-        target = DRIFT if drifting else floor + (1 - floor) * (loudness or 0)
+        counts = (moment.get("drops", 0), moment.get("sections", 0))
+        dropped = self.seen is not None and counts[0] > self.seen[0]
+        new_section = self.seen is not None and counts[1] != self.seen[1]
+        if moment:
+            self.seen = counts
+        if dropped:
+            self.flash = steps(1)
+        if self.since is None:
+            self.since = seconds
+        if new_section:  # a new part of the song gets the next cover color at once
+            self.turn, self.since = self.turn + 1, seconds
+        if drifting:
+            target = DRIFT
+        elif self.flash:
+            target = 1.0
+        elif moment.get("gap"):
+            target = 0.05  # nearly dark in the gap before a drop, so the drop stands out
+        else:
+            # Beats add on top of the song's intensity.
+            target = floor + (1 - floor) * min(1.0, (intensity or 0) * (0.65 + 0.35 * moment.get("pulse", 0)))
         want = self.color
         style = settings["style"]
         if style == "cover" and cover:
-            turn, part = divmod(seconds / HOLD, 1)
+            turn, part = divmod((seconds - self.since) / HOLD, 1)
+            turn += self.turn
             now, after = (np.array(cover[(int(turn) + i) % len(cover)]) / 255 for i in (0, 1))
             want = now + (after - now) * max(0, part - 1 + fade["blend"]) / fade["blend"]  # hold, then blend into the next
         elif style == "range":
@@ -129,8 +291,14 @@ class Painter:
             want = bands  # bass, mids and treble are red, green and blue
         elif drifting:
             want = wheel(seconds * 12)
-        blend = self.color + (want - self.color) * fade["tint"]
+        # A build-up washes the color toward white, and the drop starts white.
+        whiten = 1.0 if self.flash == steps(1) else 0.6 * moment.get("build", 0)
+        want = want + (1 - want) * whiten
+        tint = 1.0 if self.flash == steps(1) else fade["tint"] * (0.3 if moment.get("calm") else 1)  # breakdowns drift slowly
+        blend = self.color + (want - self.color) * tint
         self.color = blend / max(blend.max(), 1e-9)  # kept at full strength, so that colors change evenly
+        self.flash = max(0, self.flash - 1)
+        # Even a drop's flash is limited by rise: fast flashing can trigger seizures.
         self.level += min(fade["rise"], max(-fade["fall"], (target - self.level) * fade["ease"]))
         return tuple(int(c) for c in np.clip(self.color * self.level * 255, 0, 255).round())
 
@@ -227,8 +395,9 @@ def calibrate(seconds=CALIBRATE_SECONDS):
     return int(round(delay * 100)) * 10
 
 
-def listen(wanted, microphone, stopping, on_sound, on_error):
-    """Run in its own thread. While `wanted` is set, call on_sound for each step of the sound.
+def listen(wanted, microphone, fresh, stopping, on_sound, on_error):
+    """Run in its own thread. While `wanted` is set, call on_sound for each step of the sound. Setting `fresh` starts a
+    new song: the next track should not be measured against the last one.
 
     The sound is the computer's output, or the microphone while `microphone` is set. It is analyzed and dropped."""
     while not stopping.is_set():
@@ -251,6 +420,9 @@ def listen(wanted, microphone, stopping, on_sound, on_error):
                 check = time.monotonic() + 2
                 while wanted.is_set() and not stopping.is_set() and microphone.is_set() == room:
                     samples = recorder.record(numframes=int(RATE * STEP))
+                    if fresh.is_set():
+                        fresh.clear()
+                        mixer.restart()
                     if not junk(samples):  # junk would set the loudness reference for seconds
                         on_sound(mixer.step(samples))
                     if time.monotonic() > check:
@@ -264,13 +436,14 @@ def listen(wanted, microphone, stopping, on_sound, on_error):
 
 
 def start(on_sound, on_error):
-    """Returns (wanted, microphone, stop): events to start listening and to use the microphone, and a call to end."""
-    wanted, microphone, stopping = threading.Event(), threading.Event(), threading.Event()
-    thread = threading.Thread(target=listen, args=(wanted, microphone, stopping, on_sound, on_error), daemon=True)
+    """Returns (wanted, microphone, fresh, stop): events to start listening, to use the microphone and to start a new
+    song, and a call to end."""
+    wanted, microphone, fresh, stopping = threading.Event(), threading.Event(), threading.Event(), threading.Event()
+    thread = threading.Thread(target=listen, args=(wanted, microphone, fresh, stopping, on_sound, on_error), daemon=True)
     thread.start()
 
     def stop():
         stopping.set()
         thread.join(2)
 
-    return wanted, microphone, stop
+    return wanted, microphone, fresh, stop

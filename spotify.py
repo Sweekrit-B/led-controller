@@ -130,7 +130,8 @@ class Spotify:
             raise
 
     def playing(self):
-        """{"title", "url", "device", "colors"} of what is playing now, or None."""
+        """{"title", "name", "artists", "album", "image", "progress", "duration", "url", "device", "colors"} of what is
+        playing now, or None. progress and duration are in ms; image is the cover's address at Spotify (about 300 px)."""
         if not self.connected:
             return None
         state = self.ask(PLAYER)
@@ -139,7 +140,12 @@ class Spotify:
         item = state["item"]
         images = (item.get("album") or item).get("images") or []  # podcasts have no album
         artists = ", ".join(artist["name"] for artist in item.get("artists", []))
+        album = item.get("album") or {}
         return {"title": f"{item['name']} by {artists}" if artists else item["name"],
+                "name": item["name"], "artists": artists or (item.get("show") or {}).get("name", ""),
+                "album": album.get("name", ""),
+                "image": next((image["url"] for image in images if (image.get("width") or 0) <= 320), images[0]["url"]) if images else "",
+                "progress": state.get("progress_ms") or 0, "duration": item.get("duration_ms") or 0,
                 "url": item.get("external_urls", {}).get("spotify", ""),
                 "device": (state.get("device") or {}).get("name", ""),
                 "colors": self.colors_of(images[-1]["url"]) if images else []}  # the last one is the smallest

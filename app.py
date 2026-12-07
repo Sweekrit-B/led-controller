@@ -190,13 +190,17 @@ async def run_sound():
             status[name]["sound"] = ""
         delay.add(now, value)
         bands = value[1] if value[1] is not None else (0, 0, 0)
-        remember(heard_history, now, [round(value[0] or 0, 3), *(round(float(band), 3) for band in bands)])
+        moment = value[2] or {}
+        remember(heard_history, now, [round(value[0] or 0, 3), *(round(float(band), 3) for band in bands),
+                                      moment.get("build", 0), moment.get("drops", 0), moment.get("sections", 0),
+                                      int(bool(moment.get("gap")))])
         if value[0] is not None:
             heard["loud"] = now
 
-    wanted, microphone, stop = sound.start(lambda value: loop.call_soon_threadsafe(hear, value),
+    wanted, microphone, fresh, stop = sound.start(lambda value: loop.call_soon_threadsafe(hear, value),
                                lambda message: loop.call_soon_threadsafe(sound_failed, message))
     painter = sound.Painter()
+    title = None
     try:
         while True:
             (microphone.set if settings["mic"] else microphone.clear)()
@@ -204,6 +208,10 @@ async def run_sound():
             if synced:
                 now = time.monotonic()
                 track = music["track"]
+                if track and track["title"] != title:
+                    if title is not None:
+                        fresh.set()  # a new song is measured against itself, not the last one
+                    title = track["title"]
                 # Spotify says music is playing, but nothing is heard: it plays elsewhere, such as on a PS5.
                 drifting = bool(track) and now - heard["loud"] > 2
                 value = delay.value(now, settings["delay"])
