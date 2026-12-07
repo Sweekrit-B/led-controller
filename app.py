@@ -25,6 +25,10 @@ CHROME_PROFILE = Path.home() / ".local/share/led-controller"
 # Only the newest value per kind is kept, so dragging never builds a backlog of slow BLE writes.
 pending = {"strip": {}, "lamp": {}, "keyboard": {}}
 status = {name: {"connected": False, "power": None, "message": "Starting"} for name in pending}
+# Whether each Bluetooth light should be held. Disconnecting one lets its phone app or another computer connect.
+wanted = {"strip": True, "lamp": True}
+for name in wanted:
+    status[name]["released"] = False
 scan_lock = asyncio.Lock()  # Bluetooth allows one scan at a time per app
 
 
@@ -52,6 +56,19 @@ def parse_command(device, name, value):
     if name == "effect" and device == "strip":
         return commands, "look", "set_effect", Effect[value]
     raise ValueError(name)
+
+
+def parse_connection(device, name, value):
+    """Turn a disconnect or connect request into (light, keep it connected). Raises on bad input."""
+    if name != "connection" or device not in wanted or not isinstance(value, bool):
+        raise ValueError(name)
+    return device, value
+
+
+def set_connection(light, keep):
+    """Ask run_light to release or take back a light; the status says so at once, as the change takes seconds."""
+    wanted[light] = keep
+    status[light].update(released=not keep, message=f"{'Connecting to' if keep else 'Disconnecting'} the {light}")
 
 
 def queue(commands, kind, method, value):
@@ -150,6 +167,16 @@ async def run_light(name, light_type):
     try:
         while True:
             try:
+                if not wanted[name]:
+                    if light:
+                        await light.disconnect()
+                        light = None
+                    pending[name].clear()  # changes made while released would replay on reconnecting
+                    status[name].update(connected=False, power=None, released=True,
+                                        message=f"Disconnected. Other apps can connect to the {name} now.")
+                    await asyncio.sleep(0.2)
+                    continue
+                status[name]["released"] = False
                 if light and light.connected:
                     status[name].update(connected=True, power=light.power, message="Connected")
                     await send_pending(light, pending[name])
@@ -223,9 +250,13 @@ class Handler(BaseHTTPRequestHandler):
         if not local or self.headers["Content-Type"] != "application/json":
             return self.reply(403)
         try:
-            body = self.rfile.read(int(self.headers["Content-Length"]))
-            command = parse_command(**json.loads(body))
-        except (KeyError, TypeError, ValueError):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if body.get("name") == "connection":
+                light, keep = parse_connection(**body)
+                self.server.loop.call_soon_threadsafe(set_connection, light, keep)
+                return self.reply(204)
+            command = parse_command(**body)
+        except (AttributeError, KeyError, TypeError, ValueError):
             return self.reply(400)
         self.server.loop.call_soon_threadsafe(queue, *command)
         self.reply(204)

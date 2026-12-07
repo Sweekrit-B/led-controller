@@ -34,6 +34,16 @@ red = app.parse_command("strip", "color", [255, 0, 0])
 strobe = app.parse_command("strip", "effect", "STROBE_RGB")
 on, off = app.parse_command("strip", "power", True), app.parse_command("strip", "power", False)
 
+# Disconnecting is only for the Bluetooth lights, with a true or false.
+assert app.parse_connection("strip", "connection", False) == ("strip", False)
+for bad in [("keyboard", "connection", False), ("strip", "connection", "no"), ("strip", "power", False)]:
+    try:
+        app.parse_connection(*bad)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(bad)
+
 # The newest look wins, and it turns the strip on first.
 assert sent_after(red, strobe) == [("power", True), ("effect", Effect.STROBE_RGB)]
 # The last click wins, even when an older command of that kind was still waiting.

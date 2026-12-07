@@ -31,6 +31,10 @@ h1 { font-size: 24px; font-weight: 600; line-height: 1.15; }
 #devices button { letter-spacing: inherit; color: #85858c; }
 #devices button:hover, #devices [aria-pressed=true] { color: #fff; }
 header p { color: var(--soft); font-size: 13px; overflow-wrap: anywhere; }
+#status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#link { padding: 3px 10px; border-radius: 99px; background: var(--raised); font-size: 12px; font-weight: 500; }
+#link:hover { background: #3a3a3c; }
+#link[hidden] { display: none; }
 
 #power { flex: none; width: 60px; height: 34px; padding: 3px; border-radius: 17px; background: var(--raised); transition: background .2s; }
 #power::before { content: ''; display: block; width: 28px; height: 28px; border-radius: 50%; background: #fff; transition: translate .2s; }
@@ -136,7 +140,7 @@ input::-webkit-slider-thumb { appearance: none; width: 36px; height: 24px; margi
   <header>
     <div>
       <h1 id="devices"><button value="strip">Strip</button><button value="lamp">Lamp</button><button value="keyboard">Keyboard</button></h1>
-      <p id="message" role="status">Starting</p>
+      <div id="status"><p id="message" role="status">Starting</p><button id="link" hidden></button></div>
     </div>
     <button id="power" role="switch" aria-label="Power"></button>
   </header>
@@ -693,10 +697,26 @@ $('power').onclick = () => {
   render();
 };
 
+// Disconnect hands the light over to its phone app or another computer; Connect takes it back.
+let released = false, linkClicked = 0;
+$('link').onclick = () => {
+  released = !released;
+  linkClicked = Date.now();
+  showLink(true);
+  send('connection', !released);
+};
+function showLink(shown) {
+  $('link').hidden = !shown;
+  $('link').textContent = released ? 'Connect' : 'Disconnect';
+}
+
 async function poll() {
   try {
-    const {connected, power, message} = (await (await fetch('/status')).json())[device];
+    const {connected, power, message, released: free} = (await (await fetch('/status')).json())[device];
     $('message').textContent = message;
+    // Skip replies that may predate a click here.
+    if (free !== undefined && Date.now() - linkClicked > 2000) released = free;
+    showLink(device !== 'keyboard' && free !== undefined);
     // The IR remote can switch the strip too. Skip replies that may predate a click here.
     if (connected && power !== null && power !== state.on && Date.now() - lastSent > 2000) {
       state.on = power;
