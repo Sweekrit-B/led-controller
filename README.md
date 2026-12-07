@@ -91,6 +91,11 @@ Get-CimInstance Win32_Process -Filter "Name = 'pythonw.exe'" | Where-Object Comm
     ForEach-Object { Stop-Process -Id $_.ProcessId }
 ```
 
+## Using a light from another app
+
+Each Bluetooth light accepts one connection at a time. Press **Disconnect** under the light's name to let its phone app
+or another computer connect, and **Connect** to take it back. Disconnecting also ends sound sync.
+
 ## Lights that follow sound
 
 Press **Sound sync** (**Sound** in a narrow window) on the strip or lamp screen. The light then changes with whatever
@@ -105,7 +110,11 @@ Choose the colors on the **Sound** tab. Both lights share this choice.
 - **Album cover:** cycles through the colors of the current song's cover. Needs Spotify (below). Without a song it
   looks like Spectrum.
 
-Changes are deliberately smoothed, because fast flashing can trigger seizures. The keyboard cannot follow sound: it
+Brightness and color fade in and out instead of jumping, and the light never goes fully dark. This also keeps it from
+flashing, which can trigger seizures.
+
+The **Smooth** slider, below Brightness on the **Sound** tab, sets how gentle this is. Higher values fade more slowly,
+cross-fade colors for longer and keep the brightness in a narrower range. Lower values follow the beat more sharply. The keyboard cannot follow sound: it
 saves every change to its memory, which would wear it out.
 
 ### Microphone

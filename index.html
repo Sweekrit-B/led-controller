@@ -31,6 +31,10 @@ h1 { font-size: 24px; font-weight: 600; line-height: 1.15; }
 #devices button { letter-spacing: inherit; color: #85858c; }
 #devices button:hover, #devices [aria-pressed=true] { color: #fff; }
 header p { color: var(--soft); font-size: 13px; overflow-wrap: anywhere; }
+#status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#link { padding: 3px 10px; border-radius: 99px; background: var(--raised); font-size: 12px; font-weight: 500; }
+#link:hover { background: #3a3a3c; }
+#link[hidden] { display: none; }
 
 #power { flex: none; width: 60px; height: 34px; padding: 3px; border-radius: 17px; background: var(--raised); transition: background .2s; }
 #power::before { content: ''; display: block; width: 28px; height: 28px; border-radius: 50%; background: #fff; transition: translate .2s; }
@@ -41,7 +45,15 @@ header p { color: var(--soft); font-size: 13px; overflow-wrap: anywhere; }
 #sync { height: 34px; padding: 0 14px; border-radius: 17px; background: var(--raised); font-size: 13px; }
 #sync[aria-pressed=true] { background: #fff; color: #000; font-weight: 600; }
 .keyboard #sync { display: none; }
-@media (max-width: 500px) { #sync span { display: none; } #switches { gap: 8px; } }
+@media (max-width: 500px) {
+  #sync span { display: none; }
+  /* The status line gets the full width, so the screen still fits without scrolling. */
+  header { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; }
+  .app { padding-block: 12px; }
+  header > div:first-child { display: contents; }
+  #switches { grid-area: 1 / 2; gap: 8px; }
+  #status { grid-area: 2 / 1 / 3 / 3; flex-wrap: nowrap; justify-content: space-between; }
+}
 
 .stage { text-align: center; }
 #coil { --ball: 164px; position: relative; height: 196px; margin: 0 -16px; }
@@ -98,7 +110,7 @@ output { text-align: right; font-size: 15px; font-weight: 500; }
 input[type=range] { appearance: none; display: block; width: 100%; height: 42px; background: none; cursor: pointer; }
 input::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--track); }
 input::-webkit-slider-thumb { appearance: none; width: 36px; height: 24px; margin-top: -9px; border-radius: 12px; background: #fff; box-shadow: 0 1px 6px rgb(0 0 0 / .6); }
-#brightness, #speed, #side input { --track: linear-gradient(90deg, #fff var(--value), var(--raised) var(--value)); }
+#brightness, #speed, #smooth, #side input { --track: linear-gradient(90deg, #fff var(--value), var(--raised) var(--value)); }
 #warmth { --track: linear-gradient(90deg, #b3d9ff, #fff, #ffa64d); }
 
 #tabs { display: flex; margin-bottom: 14px; padding: 4px; border-radius: 16px; background: rgb(0 0 0 / .5); }
@@ -126,6 +138,8 @@ input::-webkit-slider-thumb { appearance: none; width: 36px; height: 24px; margi
 #options [aria-pressed=true] { background: #fff; color: #000; font-weight: 600; }
 
 #sound { display: grid; gap: 8px; align-content: start; min-height: 258px; }
+/* On the Sound tab, smoothness takes the place of warmth */
+.sounding .slider:has(#warmth), :root:not(.sounding) .slider:has(#smooth) { display: none; }
 #sound[hidden], #sound [hidden] { display: none; }
 #sound button { height: 36px; padding: 0 12px; border-radius: 12px; background: rgb(255 255 255 / .06); font-size: 13px; }
 #sound [aria-pressed=true] { background: #fff; color: #000; font-weight: 600; }
@@ -162,7 +176,7 @@ input::-webkit-slider-thumb { appearance: none; width: 36px; height: 24px; margi
   <header>
     <div>
       <h1 id="devices"><button value="strip">Strip</button><button value="lamp">Lamp</button><button value="keyboard">Keyboard</button></h1>
-      <p id="message" role="status">Starting</p>
+      <div id="status"><p id="message" role="status">Starting</p><button id="link" hidden></button></div>
     </div>
     <div id="switches">
       <button id="sync" title="Change color with the sound from this computer">Sound<span> sync</span></button>
@@ -177,6 +191,7 @@ input::-webkit-slider-thumb { appearance: none; width: 36px; height: 24px; margi
   <section class="panel">
     <div class="slider"><label for="brightness">Brightness</label><input type="range" id="brightness" max="100"><output id="brightnessValue"></output></div>
     <div class="slider"><label for="warmth">Warmth</label><input type="range" id="warmth" min="-100" max="100"><output id="warmthValue"></output></div>
+    <div class="slider"><label for="smooth">Smooth</label><input type="range" id="smooth" max="100"><output id="smoothValue"></output></div>
     <div class="slider"><label for="speed">Speed</label><input type="range" id="speed" max="4"><output id="speedValue"></output></div>
   </section>
   <section class="panel" id="modes">
@@ -550,6 +565,7 @@ function showTab(name) {
   $('color').hidden = tab !== 'Color';
   $('side').hidden = tab !== 'Side lights';
   $('sound').hidden = tab !== 'Sound';
+  root.classList.toggle('sounding', tab === 'Sound');
   $('options').hidden = ['Color', 'Side lights', 'Sound'].includes(tab);
   const shown = effects.filter(e => e.tab === tab);
   $('options').replaceChildren();
@@ -765,11 +781,14 @@ function post(path, data) {
   })).catch(() => {});
 }
 
-let music = {style: 'spectrum', from: 260, to: 340, mic: false, connected: false, track: null, message: ''};
+let music = {style: 'spectrum', from: 260, to: 340, mic: false, smooth: 50, connected: false, track: null, message: ''};
 function showMusic() {
   for (const button of $('styles').children) button.ariaPressed = button.value === music.style;
   $('styleHelp').textContent = STYLE_HELP[music.style];
   $('mic').ariaPressed = music.mic;
+  $('smooth').value = music.smooth;
+  $('smooth').style.setProperty('--value', music.smooth + '%');
+  $('smoothValue').value = music.smooth + '%';
   $('range').hidden = music.style !== 'range';
   for (const id of ['from', 'to']) {
     $(id).value = music[id];
@@ -798,19 +817,38 @@ function setMusic(change) {
 }
 for (const button of $('styles').children) button.onclick = () => setMusic({style: button.value});
 for (const id of ['from', 'to']) $(id).oninput = e => setMusic({[id]: +e.target.value});
+$('smooth').oninput = e => setMusic({smooth: +e.target.value});
 $('mic').onclick = () => setMusic({mic: !music.mic});
 $('connect').onclick = () => post('/spotify', {action: 'connect', client_id: $('clientId').value});
 $('disconnect').onclick = () => post('/spotify', {action: 'disconnect'});
 
+// Disconnect hands the light over to its phone app or another computer; Connect takes it back.
+let released = false, linkClicked = 0;
+$('link').onclick = () => {
+  released = !released;
+  linkClicked = Date.now();
+  showLink(true);
+  if (released) state.sync = false; // a light that is let go stops following sound
+  render();
+  send('connection', !released);
+};
+function showLink(shown) {
+  $('link').hidden = !shown;
+  $('link').textContent = released ? 'Connect' : 'Disconnect';
+}
+
 async function poll() {
   try {
     const reply = await (await fetch('/status')).json();
-    const {style, from, to, mic, ...spotify} = reply.music;
+    const {style, from, to, mic, smooth, ...spotify} = reply.music;
     // Skip settings that may predate a change made here
-    Object.assign(music, spotify, Date.now() - lastSent > 2000 ? {style, from, to, mic} : {});
+    Object.assign(music, spotify, Date.now() - lastSent > 2000 ? {style, from, to, mic, smooth} : {});
     showMusic();
-    const {connected, power, message, sync, sound} = reply[device];
+    const {connected, power, message, sync, sound, released: free} = reply[device];
     $('message').textContent = sound || message;
+    // Skip replies that may predate a click here.
+    if (free !== undefined && Date.now() - linkClicked > 2000) released = free;
+    showLink(device !== 'keyboard' && free !== undefined);
     if (device !== 'keyboard' && sync !== !!state.sync && Date.now() - lastSent > 2000) {
       state.sync = sync;
       render();

@@ -34,7 +34,7 @@ Linux and Windows desktop app for two Bluetooth lights and a keyboard: a Daybett
 
 - The microphone is opt-in: off at every start, open only while a light follows sound. Never store or send audio.
 - Only the strip and lamp can. Never add the keyboard: it saves every write.
-- Keep `RISE` and `FALL` in `sound.py` slow. Fast flashing can trigger seizures.
+- Keep the sharpest values in `FADING` (`sound.py`, smoothness 0) slow. Fast flashing can trigger seizures.
 - Colors from sound never switch a light on. Only pressing "Sound sync" does.
 - Spotify gives no audio, and its beat analysis is closed to new apps. For other devices the colors only drift.
 - Never log or serve Spotify tokens. Keep the `state` check on the sign-in callback and the `Host` check in `do_GET`.

@@ -32,10 +32,14 @@ CHROME_PROFILE = (Path(os.environ["LOCALAPPDATA"]) if WINDOWS else Path.home() /
 pending = {"strip": {}, "lamp": {}, "keyboard": {}}
 status = {name: {"connected": False, "power": None, "message": "Starting", "sync": False, "sound": ""} for name in pending}
 synced = set()  # lights that follow sound
-settings = {"style": "spectrum", "from": 260, "to": 340, "mic": False}  # how they follow it. from and to are hues.
+settings = {"style": "spectrum", "from": 260, "to": 340, "mic": False, "smooth": 50}  # how they follow it. from and to are hues.
 SETTINGS_FILE = CHROME_PROFILE / "sound.json"
 account = spotify.Spotify(CHROME_PROFILE / "spotify.json")
 music = {"track": None, "message": ""}  # what Spotify is playing
+# Whether each Bluetooth light should be held. Disconnecting one lets its phone app or another computer connect.
+wanted = {"strip": True, "lamp": True}
+for name in wanted:
+    status[name]["released"] = False
 scan_lock = asyncio.Lock()  # Bluetooth allows one scan at a time per app
 
 
@@ -70,9 +74,9 @@ def parse_command(device, name, value):
 def parse_settings(new):
     """The sound settings with the page's changes. Raises on bad input."""
     merged = {**settings, **new}
-    if set(merged) != set(settings) or merged["style"] not in sound.STYLES or type(merged["mic"]) is not bool or not all(0 <= int(merged[k]) < 360 for k in ("from", "to")):
+    if set(merged) != set(settings) or merged["style"] not in sound.STYLES or type(merged["mic"]) is not bool or not all(0 <= int(merged[k]) < 360 for k in ("from", "to")) or not 0 <= int(merged["smooth"]) <= 100:
         raise ValueError("settings")
-    return {"style": merged["style"], "from": int(merged["from"]), "to": int(merged["to"]), "mic": merged["mic"]}
+    return {"style": merged["style"], "from": int(merged["from"]), "to": int(merged["to"]), "mic": merged["mic"], "smooth": int(merged["smooth"])}
 
 
 def change_settings(new):
@@ -88,9 +92,26 @@ def load_settings():
         pass  # none saved yet, or unreadable: keep the defaults
 
 
+def parse_connection(device, name, value):
+    """Turn a disconnect or connect request into (light, keep it connected). Raises on bad input."""
+    if name != "connection" or device not in wanted or not isinstance(value, bool):
+        raise ValueError(name)
+    return device, value
+
+
+def set_connection(light, keep):
+    """Ask run_light to release or take back a light; the status says so at once, as the change takes seconds."""
+    wanted[light] = keep
+    if not keep:
+        set_sync(light, False)
+    status[light].update(released=not keep, message=f"{'Connecting to' if keep else 'Disconnecting'} the {light}")
+
+
 def queue(commands, kind, method, value):
     device = next(name for name in pending if pending[name] is commands)
     if kind == "sync":
+        if value and not wanted[device]:
+            return
         commands.pop("look", None)
         set_sync(device, value)
         if not value:
@@ -146,6 +167,8 @@ async def run_sound():
                 drifting = bool(track) and now - heard["loud"] > 2
                 value = heard["value"] if now - heard["at"] < 0.5 else (None, None)
                 show_sound(painter.step(value, settings, track and track["colors"], drifting, now))
+            else:
+                painter = sound.Painter()  # so that the next time fades in from dim
             await asyncio.sleep(sound.STEP)
     finally:
         await asyncio.to_thread(stop)
@@ -260,6 +283,16 @@ async def run_light(name, light_type):
     try:
         while True:
             try:
+                if not wanted[name]:
+                    if light:
+                        await light.disconnect()
+                        light = None
+                    pending[name].clear()  # changes made while released would replay on reconnecting
+                    status[name].update(connected=False, power=None, released=True,
+                                        message=f"Disconnected. Other apps can use the {name}.")
+                    await asyncio.sleep(0.2)
+                    continue
+                status[name]["released"] = False
                 if light and light.connected:
                     status[name].update(connected=True, power=light.power, message="Connected")
                     await send_pending(light, pending[name])
@@ -362,6 +395,8 @@ class Handler(BaseHTTPRequestHandler):
                     account.disconnect()
                     music.update(track=None, message="")
                 return self.reply(204)
+            elif data.get("name") == "connection":
+                action = set_connection, *parse_connection(**data)
             else:
                 action = queue, *parse_command(**data)
         except (AttributeError, KeyError, TypeError, ValueError):

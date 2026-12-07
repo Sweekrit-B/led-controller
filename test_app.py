@@ -34,6 +34,16 @@ red = app.parse_command("strip", "color", [255, 0, 0])
 strobe = app.parse_command("strip", "effect", "STROBE_RGB")
 on, off = app.parse_command("strip", "power", True), app.parse_command("strip", "power", False)
 
+# Disconnecting is only for the Bluetooth lights, with a true or false.
+assert app.parse_connection("strip", "connection", False) == ("strip", False)
+for bad in [("keyboard", "connection", False), ("strip", "connection", "no"), ("strip", "power", False)]:
+    try:
+        app.parse_connection(*bad)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(bad)
+
 # The newest look wins, and it turns the strip on first.
 assert sent_after(red, strobe) == [("power", True), ("effect", Effect.STROBE_RGB)]
 # The last click wins, even when an older command of that kind was still waiting.
@@ -142,7 +152,7 @@ assert not app.synced and "look" not in strip_commands and not app.status["strip
 
 t = np.arange(int(sound.RATE * sound.STEP)) / sound.RATE
 tone = lambda hertz: np.repeat(0.5 * np.sin(2 * np.pi * hertz * t)[:, None], 2, axis=1)
-spectrum = {"style": "spectrum", "from": 0, "to": 120}
+spectrum = {"style": "spectrum", "from": 0, "to": 120, "smooth": 50}
 
 
 def painted(samples, settings=spectrum, cover=None, drifting=False, seconds=0, steps=20):
@@ -155,17 +165,33 @@ for hertz, strongest in ((80, 0), (800, 1), (5000, 2)):
     color = painted(tone(hertz))
     assert color.index(max(color)) == strongest and max(color) > 240, (hertz, color)
 # A color range from red to green: low sounds are red, high sounds are green.
-ranged = {"style": "range", "from": 0, "to": 120}
+ranged = {**spectrum, "style": "range"}
 low, high = painted(tone(80), ranged), painted(tone(5000), ranged)
 assert low[0] > 240 and low[1] < 40 and high[1] > 240 and high[0] < 40, (low, high)
 assert painted(tone(80), {**ranged, "style": "cover"}, [(0, 0, 255)])[2] > 240
 # Quiet playback still counts, silence is dim, and music playing elsewhere is bright.
 assert max(painted(tone(80) * 0.0006)) > 240
-assert max(painted(None)) < 50 and max(painted(None, drifting=True)) > 190
+assert max(painted(None)) < 100 and max(painted(None, drifting=True)) > 190
 # Loud and silent in turns, as fast as possible, never makes the brightness jump.
 mixer, painter = sound.Mixer(), sound.Painter()
 levels = [max(painter.step(mixer.step(tone(80) * (i % 2)), spectrum, None, False, 0)) for i in range(40)]
-assert all(-0.13 * 255 < b - a < 0.36 * 255 for a, b in zip(levels, levels[1:])) and min(levels) >= 0.14 * 255
+assert all(-0.08 * 255 < b - a < 0.17 * 255 for a, b in zip(levels, levels[1:])) and min(levels) >= 0.34 * 255
+# Smoother settings change less per step and stay in a narrower range. Even the sharpest cannot flash quickly.
+swings = []
+for smooth in (0, 50, 100):
+    mixer, painter = sound.Mixer(), sound.Painter()
+    levels = [max(painter.step(mixer.step(tone(80) * (i // 12 % 2)), {**spectrum, "smooth": smooth}, None, False, 0)) for i in range(96)]
+    swings.append((max(b - a for a, b in zip(levels, levels[1:])), max(levels) - min(levels), min(levels)))
+assert swings[0][0] > swings[1][0] > swings[2][0] and swings[0][1] > swings[1][1] > swings[2][1], swings
+assert swings[0][0] <= 0.31 * 255 and swings[0][2] >= 0.19 * 255, swings
+fade = sound.fading(0)
+steps_per_flash = (1 - fade["floor"]) / fade["rise"] + (1 - fade["floor"]) / fade["fall"]
+assert steps_per_flash * sound.STEP > 1 / 3  # fewer than 3 flashes a second
+# A sudden change of pitch cross-fades from one color to the next.
+mixer, painter = sound.Mixer(), sound.Painter()
+colors = [painter.step(mixer.step(tone(80 if i < 20 else 5000)), spectrum, None, False, 0) for i in range(45)]
+assert max(abs(x - y) for a, b in zip(colors, colors[1:]) for x, y in zip(a, b)) < 0.25 * 255
+assert colors[19][0] > 240 and colors[-1][2] > 240
 
 # The microphone: a quiet room's noise is silence, and music above it counts, also when it never pauses.
 mixer = sound.Mixer(room=True)
@@ -182,7 +208,7 @@ app.settings.update(mic=False, **{"from": 260})
 app.load_settings()
 assert app.settings["from"] == 5 and app.settings["mic"] is False  # off again after a restart
 assert app.parse_settings({"style": "range", "from": 10})["from"] == 10
-for bad in [{"style": "strobe"}, {"from": 360}, {"to": "x"}, {"other": 1}, {"mic": "yes"}]:
+for bad in [{"style": "strobe"}, {"from": 360}, {"to": "x"}, {"other": 1}, {"mic": "yes"}, {"smooth": 101}, {"smooth": -1}]:
     try:
         app.parse_settings(bad)
     except (TypeError, ValueError):
@@ -211,4 +237,55 @@ for bad in [lambda: account.finish_sign_in("code", "wrong"), lambda: account.sig
     except ValueError:
         continue
     raise AssertionError("accepted a bad sign-in")
+# Letting a light go ends its sound sync, and it cannot start again until the light is taken back.
+app.queue(*app.parse_command("strip", "sync", True))
+app.set_connection("strip", False)
+assert not app.synced and app.status["strip"]["released"] and not app.status["strip"]["sync"]
+app.queue(*app.parse_command("strip", "sync", True))
+assert not app.synced
+app.set_connection("strip", True)
+app.queue(*app.parse_command("strip", "sync", True))
+assert app.synced == {"strip"}
+
+
+class Light:
+    connected, power, closed = True, True, False
+
+    async def disconnect(self):
+        self.closed = True
+
+
+async def let_go():
+    """run_light really disconnects a released light and drops what was waiting for it."""
+    held = Light()
+
+    class Scanner:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+    async def found(*_):
+        return type("Device", (), {"address": "x"})
+
+    async def connect_to(_):
+        pass
+
+    held.connect_to = connect_to
+    app.BleakScanner, app.find_light = Scanner, found
+    app.synced.clear()
+    app.pending["strip"].clear()
+    task = asyncio.create_task(app.run_light("strip", lambda address: held))
+    await asyncio.sleep(0.1)
+    assert app.status["strip"]["connected"]
+    app.set_connection("strip", False)
+    app.queue(*off)
+    await asyncio.sleep(0.4)
+    assert held.closed and not app.pending["strip"] and not app.status["strip"]["connected"]
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+
+
+asyncio.run(let_go())
 print("ok")
