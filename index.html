@@ -37,6 +37,12 @@ header p { color: var(--soft); font-size: 13px; overflow-wrap: anywhere; }
 #power[aria-checked=true] { background: #34c759; }
 #power[aria-checked=true]::before { translate: 26px; }
 
+#switches { display: flex; flex: none; align-items: center; gap: 10px; }
+#sync { height: 34px; padding: 0 14px; border-radius: 17px; background: var(--raised); font-size: 13px; }
+#sync[aria-pressed=true] { background: #fff; color: #000; font-weight: 600; }
+.keyboard #sync { display: none; }
+@media (max-width: 500px) { #sync span { display: none; } #switches { gap: 8px; } }
+
 .stage { text-align: center; }
 #coil { --ball: 164px; position: relative; height: 196px; margin: 0 -16px; }
 #coil::before { content: ''; position: absolute; inset: -60px 0; opacity: var(--level);
@@ -119,7 +125,27 @@ input::-webkit-slider-thumb { appearance: none; width: 36px; height: 24px; margi
 .keyboard #options i { display: none; }
 #options [aria-pressed=true] { background: #fff; color: #000; font-weight: 600; }
 
+#sound { display: grid; gap: 8px; align-content: start; min-height: 258px; }
+#sound[hidden], #sound [hidden] { display: none; }
+#sound button { height: 36px; padding: 0 12px; border-radius: 12px; background: rgb(255 255 255 / .06); font-size: 13px; }
+#sound [aria-pressed=true] { background: #fff; color: #000; font-weight: 600; }
+#styles { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+#listen { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+#mic { flex: none; }
+#styleHelp, #spotify p { color: var(--soft); font-size: 12.5px; overflow-wrap: anywhere; }
+#range input { --track: linear-gradient(90deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); }
+#range .slider { grid-template-columns: 52px minmax(0, 1fr); }
+#range input::-webkit-slider-thumb { background: var(--thumb); border: 3px solid #fff; }
+#spotify { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid rgb(255 255 255 / .1); }
+#signIn, #account { display: flex; gap: 8px; align-items: center; }
+#clientId { flex: 1; height: 36px; padding: 0 12px; border: 1px solid rgb(255 255 255 / .15); border-radius: 12px; background: #000; font-size: 13px; }
+#account { justify-content: space-between; }
+#track { color: #fff; font-size: 13px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#cover { display: flex; gap: 6px; }
+#cover i { width: 18px; height: 18px; border-radius: 50%; }
+
 @media (min-width: 820px) {
+  #sound { min-height: 280px; }
   .app { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); grid-template-rows: auto auto auto; gap: 16px 40px; max-width: 1240px; padding: 28px 32px; align-content: center; }
   header { grid-column: 1 / -1; }
   #modes { grid-area: 2 / 2 / 4 / 3; align-self: center; }
@@ -138,7 +164,10 @@ input::-webkit-slider-thumb { appearance: none; width: 36px; height: 24px; margi
       <h1 id="devices"><button value="strip">Strip</button><button value="lamp">Lamp</button><button value="keyboard">Keyboard</button></h1>
       <p id="message" role="status">Starting</p>
     </div>
-    <button id="power" role="switch" aria-label="Power"></button>
+    <div id="switches">
+      <button id="sync" title="Change color with the sound from this computer">Sound<span> sync</span></button>
+      <button id="power" role="switch" aria-label="Power"></button>
+    </div>
   </header>
   <section class="stage">
     <div id="coil"><svg viewBox="0 0 430 196" preserveAspectRatio="xMidYMid slice" aria-hidden="true"></svg><canvas id="keys" width="1280" height="640" aria-hidden="true"></canvas></div>
@@ -161,6 +190,23 @@ input::-webkit-slider-thumb { appearance: none; width: 36px; height: 24px; margi
       <div id="presets"></div>
     </div>
     <div id="options"></div>
+    <div id="sound">
+      <div id="styles" role="group" aria-label="Colors for sound sync">
+        <button value="spectrum">Spectrum</button><button value="range">Color range</button><button value="cover">Album cover</button>
+      </div>
+      <div id="listen"><p id="styleHelp"></p><button id="mic" title="Listen to the room, for music that plays on another device">Use microphone</button></div>
+      <div id="range">
+        <div class="slider"><label for="from">From</label><input type="range" id="from" max="359"></div>
+        <div class="slider"><label for="to">To</label><input type="range" id="to" max="359"></div>
+      </div>
+      <div id="spotify">
+        <p id="spotifyHelp">Spotify: paste the Client ID of your own developer app. Steps are in README.md.</p>
+        <div id="signIn"><input id="clientId" aria-label="Spotify Client ID" placeholder="Client ID" autocomplete="off" spellcheck="false"><button id="connect">Connect</button></div>
+        <div id="account"><p id="spotifyState"></p><button id="disconnect">Disconnect</button></div>
+        <a id="track" target="_blank" rel="noopener"></a>
+        <div id="cover" aria-label="Colors from the cover"></div>
+      </div>
+    </div>
     <div id="side">
       <div id="sideStyles" role="group" aria-label="Side light style"></div>
       <div id="sideSteady">
@@ -199,6 +245,8 @@ const SIDE_STYLES = [['Off', 'No side light'], ['Moving rainbow', 'Colors travel
   ['Color cycle', 'One color at a time'], ['Color fade', 'Each color fades in and out']];
 const SIDE_COLORS = ['Red', 'Green', 'Blue', 'Yellow', 'Purple', 'Teal', 'White'];
 const KEYBOARD_TABS = ['Effects', 'Side lights'];
+const STYLE_HELP = {spectrum: 'Bass is red, mids are green, treble is blue.', range: 'Low sounds take the first color, high sounds the last.',
+  cover: "Cycles through the colors of the song's cover on Spotify."};
 // Name, hue, added white
 const PRESETS = [['Red', 0, 0], ['Orange', 25, 0], ['Yellow', 55, 0], ['Green', 120, 0], ['Teal', 180, 0], ['Blue', 240, 0], ['Purple', 285, 0], ['Pink', 330, 40]];
 const WHITES = [['Warm', 30, 55], ['Neutral', 0, 100], ['Cool', 210, 80]];
@@ -230,6 +278,7 @@ function rgb(hue, white) {
 // Requests run one at a time so a drag always ends on its last value.
 function send(name, value) {
   lastSent = Date.now();
+  if (['color', 'effect', 'power'].includes(name)) state.sync = false; // the app stops following sound too
   if (device === 'keyboard') {
     const {on, mode, effect, hue, white, brightness, speed, side} = state;
     name = 'lighting';
@@ -500,7 +549,8 @@ function showTab(name) {
   for (const button of $('tabs').children) button.ariaPressed = button.textContent === tab;
   $('color').hidden = tab !== 'Color';
   $('side').hidden = tab !== 'Side lights';
-  $('options').hidden = tab === 'Color' || tab === 'Side lights';
+  $('sound').hidden = tab !== 'Sound';
+  $('options').hidden = ['Color', 'Side lights', 'Sound'].includes(tab);
   const shown = effects.filter(e => e.tab === tab);
   $('options').replaceChildren();
   $('options').style.gridTemplateColumns = `repeat(${{2: 1, 5: 3}[shown.length] || 4}, minmax(0, 1fr))`;
@@ -586,6 +636,8 @@ function render() {
     const [style] = state.side;
     title = !style ? 'Side lights off' : SIDE_STYLES[style]?.[0] ?? 'Steady ' + SIDE_COLORS[style - SIDE_STYLES.length].toLowerCase();
   }
+  $('sync').ariaPressed = !!state.sync;
+  if (state.sync) title = 'Following sound';
   $('name').textContent = on ? title : 'Off';
 }
 
@@ -616,7 +668,7 @@ swatch($('whites'), 'Rainbow', band({...RAINBOW, tab: 'Gradient'}), () => {
   render();
 }).id = 'rainbow';
 for (const button of $('devices').children) button.onclick = () => showDevice(button.value);
-for (const name of ['Color', ...Object.keys(EFFECTS), ...KEYBOARD_TABS]) {
+for (const name of ['Color', ...Object.keys(EFFECTS), 'Sound', ...KEYBOARD_TABS]) {
   const button = document.createElement('button');
   button.textContent = name;
   button.onclick = () => showTab(name);
@@ -687,16 +739,82 @@ $('speed').oninput = e => {
   send();
   render();
 };
+$('sync').onclick = () => {
+  if (state.sync) {
+    // Go back to what was chosen before
+    send('sync', false);
+    state.sync = false;
+    if (state.effect) send('effect', state.effect);
+    else send('color', rgb(state.hue, state.white));
+  } else {
+    Object.assign(state, {sync: true, on: true});
+    send('sync', true);
+  }
+  render();
+};
 $('power').onclick = () => {
   state.on = !state.on;
   send('power', state.on);
   render();
 };
 
+function post(path, data) {
+  lastSent = Date.now();
+  requests = requests.then(() => fetch(path, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data),
+  })).catch(() => {});
+}
+
+let music = {style: 'spectrum', from: 260, to: 340, mic: false, connected: false, track: null, message: ''};
+function showMusic() {
+  for (const button of $('styles').children) button.ariaPressed = button.value === music.style;
+  $('styleHelp').textContent = STYLE_HELP[music.style];
+  $('mic').ariaPressed = music.mic;
+  $('range').hidden = music.style !== 'range';
+  for (const id of ['from', 'to']) {
+    $(id).value = music[id];
+    $(id).style.setProperty('--thumb', `rgb(${rgb(music[id], 0)})`);
+  }
+  const {connected, track, message} = music;
+  $('spotifyHelp').hidden = $('signIn').hidden = connected;
+  $('account').hidden = !connected;
+  $('spotifyState').textContent = message || (track ? `Playing on ${track.device}` : 'Spotify connected. Songs show while sound sync is on.');
+  // Spotify requires a link back with its track details
+  $('track').hidden = !track;
+  $('track').textContent = track ? `${track.title} (open in Spotify)` : '';
+  if (track?.url.startsWith('https://open.spotify.com/')) $('track').href = track.url;
+  else $('track').removeAttribute('href');
+  $('cover').replaceChildren(...(track?.colors ?? []).map(color => {
+    const dot = document.createElement('i');
+    dot.style.background = `rgb(${color})`;
+    return dot;
+  }));
+}
+
+function setMusic(change) {
+  Object.assign(music, change);
+  post('/settings', change);
+  showMusic();
+}
+for (const button of $('styles').children) button.onclick = () => setMusic({style: button.value});
+for (const id of ['from', 'to']) $(id).oninput = e => setMusic({[id]: +e.target.value});
+$('mic').onclick = () => setMusic({mic: !music.mic});
+$('connect').onclick = () => post('/spotify', {action: 'connect', client_id: $('clientId').value});
+$('disconnect').onclick = () => post('/spotify', {action: 'disconnect'});
+
 async function poll() {
   try {
-    const {connected, power, message} = (await (await fetch('/status')).json())[device];
-    $('message').textContent = message;
+    const reply = await (await fetch('/status')).json();
+    const {style, from, to, mic, ...spotify} = reply.music;
+    // Skip settings that may predate a change made here
+    Object.assign(music, spotify, Date.now() - lastSent > 2000 ? {style, from, to, mic} : {});
+    showMusic();
+    const {connected, power, message, sync, sound} = reply[device];
+    $('message').textContent = sound || message;
+    if (device !== 'keyboard' && sync !== !!state.sync && Date.now() - lastSent > 2000) {
+      state.sync = sync;
+      render();
+    }
     // The IR remote can switch the strip too. Skip replies that may predate a click here.
     if (connected && power !== null && power !== state.on && Date.now() - lastSent > 2000) {
       state.on = power;
@@ -707,6 +825,7 @@ async function poll() {
   }
   setTimeout(poll, 1000);
 }
+showMusic();
 showDevice(localStorage.device || 'strip');
 poll();
 }

@@ -1,13 +1,16 @@
-"""Controller for a Daybetter LED strip, a MeRGBW sunset lamp and a YUNZII AL71 keyboard. Run: .venv/bin/python app.py
+"""Controller for a Daybetter LED strip, a MeRGBW sunset lamp and a YUNZII AL71 keyboard. Run: .venv/bin/python app.py (Windows: .venv\\Scripts\\python app.py)
 
-With --headless it keeps the connections and the local server without a window, for led-controller.service.
+With --headless it keeps the connections and the local server without a window, to run in the background.
 """
 import asyncio
 import json
+import os
 import signal
 import sys
 import threading
 import time
+import urllib.parse
+import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -16,15 +19,23 @@ from daybetter_led_strip import DaybetterLedStrip
 from daybetter_led_strip.const import SERVICE_DISCOVERY, Effect
 
 import keyboard
+import sound
+import spotify
 
 PORT = 8765
 COMMAND_STATUS = 0x10  # in the library's protocol notes, but it has no method for it
 PAGE = Path(__file__).with_name("index.html")
-CHROME_PROFILE = Path.home() / ".local/share/led-controller"
+WINDOWS = sys.platform == "win32"
+CHROME_PROFILE = (Path(os.environ["LOCALAPPDATA"]) if WINDOWS else Path.home() / ".local/share") / "led-controller"
 
 # Only the newest value per kind is kept, so dragging never builds a backlog of slow BLE writes.
 pending = {"strip": {}, "lamp": {}, "keyboard": {}}
-status = {name: {"connected": False, "power": None, "message": "Starting"} for name in pending}
+status = {name: {"connected": False, "power": None, "message": "Starting", "sync": False, "sound": ""} for name in pending}
+synced = set()  # lights that follow sound
+settings = {"style": "spectrum", "from": 260, "to": 340, "mic": False}  # how they follow it. from and to are hues.
+SETTINGS_FILE = CHROME_PROFILE / "sound.json"
+account = spotify.Spotify(CHROME_PROFILE / "spotify.json")
+music = {"track": None, "message": ""}  # what Spotify is playing
 scan_lock = asyncio.Lock()  # Bluetooth allows one scan at a time per app
 
 
@@ -41,6 +52,8 @@ def parse_command(device, name, value):
         if name != "lighting" or effect not in keyboard.EFFECTS or max(brightness, speed) > 4 or color and len(color) != 3:
             raise ValueError(name)
         return commands, "lighting", "apply", (effect, color, brightness, speed, side)
+    if name == "sync" and device in ("strip", "lamp"):
+        return commands, "sync", None, bool(value)
     if name == "power":
         return commands, "power", "set_power", bool(value)
     if name == "brightness" and 0 <= value <= 100:
@@ -54,9 +67,106 @@ def parse_command(device, name, value):
     raise ValueError(name)
 
 
+def parse_settings(new):
+    """The sound settings with the page's changes. Raises on bad input."""
+    merged = {**settings, **new}
+    if set(merged) != set(settings) or merged["style"] not in sound.STYLES or type(merged["mic"]) is not bool or not all(0 <= int(merged[k]) < 360 for k in ("from", "to")):
+        raise ValueError("settings")
+    return {"style": merged["style"], "from": int(merged["from"]), "to": int(merged["to"]), "mic": merged["mic"]}
+
+
+def change_settings(new):
+    settings.update(new)
+    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    SETTINGS_FILE.write_text(json.dumps({**settings, "mic": False}), encoding="utf-8")  # the microphone starts off
+
+
+def load_settings():
+    try:
+        settings.update(parse_settings({**json.loads(SETTINGS_FILE.read_text(encoding="utf-8")), "mic": False}))
+    except (OSError, TypeError, ValueError):
+        pass  # none saved yet, or unreadable: keep the defaults
+
+
 def queue(commands, kind, method, value):
+    device = next(name for name in pending if pending[name] is commands)
+    if kind == "sync":
+        commands.pop("look", None)
+        set_sync(device, value)
+        if not value:
+            return
+        kind, method = "power", "set_power"  # turn it on once. Colors from sound never do.
+    elif kind in ("power", "look") and device in synced:
+        set_sync(device, False)  # choosing something by hand ends following the sound
+        commands.pop("look", None)
     commands.pop(kind, None)  # re-insert at the end so commands go out in click order
     commands[kind] = (method, value)
+
+
+def set_sync(device, on):
+    (synced.add if on else synced.discard)(device)
+    status[device].update(sync=on, sound="")
+
+
+def show_sound(rgb):
+    """Queue a color from the sound for the lights that follow it."""
+    for name in synced:
+        # A light that was switched off, for example with its remote, stays off.
+        if status[name]["connected"] and status[name]["power"] is not False:
+            pending[name]["look"] = ("set_color", rgb)  # only the newest waits, so slow lights skip steps
+            status[name]["sound"] = ""
+
+
+def sound_failed(message):
+    for name in synced:
+        status[name]["sound"] = message
+
+
+async def run_sound():
+    """While any light follows sound, listen and color the lights."""
+    loop = asyncio.get_running_loop()
+    heard = {"value": (None, None), "at": 0, "loud": 0}
+
+    def hear(value):
+        heard.update(value=value, at=time.monotonic())
+        if value[0] is not None:
+            heard["loud"] = heard["at"]
+
+    wanted, microphone, stop = sound.start(lambda value: loop.call_soon_threadsafe(hear, value),
+                               lambda message: loop.call_soon_threadsafe(sound_failed, message))
+    painter = sound.Painter()
+    try:
+        while True:
+            (microphone.set if settings["mic"] else microphone.clear)()
+            (wanted.set if synced else wanted.clear)()
+            if synced:
+                now = time.monotonic()
+                track = music["track"]
+                # Spotify says music is playing, but nothing is heard: it plays elsewhere, such as on a PS5.
+                drifting = bool(track) and now - heard["loud"] > 2
+                value = heard["value"] if now - heard["at"] < 0.5 else (None, None)
+                show_sound(painter.step(value, settings, track and track["colors"], drifting, now))
+            await asyncio.sleep(sound.STEP)
+    finally:
+        await asyncio.to_thread(stop)
+
+
+async def run_spotify():
+    """Ask Spotify what is playing while any light follows sound."""
+    while True:
+        seconds = 1
+        if synced and account.connected:
+            seconds = 3
+            try:
+                music.update(track=await asyncio.to_thread(account.playing), message="")
+            except spotify.Wait as wait:
+                seconds = wait.args[0]
+            except Exception as error:  # no internet, or a reply that is not as expected
+                music.update(track=None, message=str(error))
+                seconds = 10
+        else:
+            music.update(track=None)
+        await asyncio.sleep(seconds)
 
 
 async def send_pending(light, commands):
@@ -184,7 +294,7 @@ async def run_keyboard():
             newest = commands.get("lighting")
             await asyncio.sleep(0.4)
             try:
-                keyboard.find()
+                await asyncio.to_thread(keyboard.find)  # slow enough on Windows to stall the lights
                 # Wait for a drag to end: every write is saved, which wears the keyboard's memory.
                 if newest and commands.get("lighting") is newest:
                     del commands["lighting"]
@@ -209,42 +319,88 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def local(self):
+        return self.headers["Host"] in (f"127.0.0.1:{PORT}", f"localhost:{PORT}")
+
     def do_GET(self):
-        if self.path == "/":
+        url = urllib.parse.urlsplit(self.path)
+        if not self.local():  # another website's address pointed here must not read what is playing
+            self.reply(403)
+        elif url.path == "/":
             self.reply(200, PAGE.read_bytes(), "text/html; charset=utf-8")
-        elif self.path == "/status":
-            self.reply(200, json.dumps(status).encode())
+        elif url.path == "/status":
+            sounds = {**settings, **music, "connected": account.connected}
+            self.reply(200, json.dumps({**status, "music": sounds}).encode())
+        elif url.path == "/spotify/callback":
+            self.finish_sign_in(dict(urllib.parse.parse_qsl(url.query)))
         else:
             self.reply(404)
 
+    def finish_sign_in(self, query):
+        """Spotify sends the browser here after the user agrees. Nothing from the address is shown on the page."""
+        try:
+            account.finish_sign_in(query["code"], query["state"])
+            code, text = 200, "Spotify is connected. You can close this tab."
+        except Exception:
+            code, text = 400, "Spotify was not connected. Press Connect in LED Controller and try again."
+        self.reply(code, text.encode(), "text/plain; charset=utf-8")
+
     def do_POST(self):
         # Both checks stop other websites in the browser from controlling the lights.
-        local = self.headers["Host"] in (f"127.0.0.1:{PORT}", f"localhost:{PORT}")
-        if not local or self.headers["Content-Type"] != "application/json":
+        if not self.local() or self.headers["Content-Type"] != "application/json":
             return self.reply(403)
         try:
             body = self.rfile.read(int(self.headers["Content-Length"]))
-            command = parse_command(**json.loads(body))
-        except (KeyError, TypeError, ValueError):
+            data = json.loads(body)
+            if self.path == "/settings":
+                action = change_settings, parse_settings(data)
+            elif self.path == "/spotify":
+                if data["action"] == "connect":
+                    redirect = f"http://127.0.0.1:{PORT}/spotify/callback"
+                    webbrowser.open(account.sign_in_url(data["client_id"].strip(), redirect))  # the usual browser
+                else:
+                    account.disconnect()
+                    music.update(track=None, message="")
+                return self.reply(204)
+            else:
+                action = queue, *parse_command(**data)
+        except (AttributeError, KeyError, TypeError, ValueError):
             return self.reply(400)
-        self.server.loop.call_soon_threadsafe(queue, *command)
+        self.server.loop.call_soon_threadsafe(*action)
         self.reply(204)
 
     def log_message(self, *args):
         pass
 
 
+class Server(ThreadingHTTPServer):
+    # On Windows, address reuse would let a second copy of the app share the port instead of being refused.
+    allow_reuse_address = not WINDOWS
+
+
 def start_server():
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    server = Server(("127.0.0.1", PORT), Handler)
     server.loop = asyncio.get_running_loop()
     threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
+def find_browser():
+    if not WINDOWS:
+        return "google-chrome"
+    # Windows does not put browsers on PATH. Edge takes the same options and comes with Windows.
+    for program in ("Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe"):
+        for folder in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+            path = Path(os.environ.get(folder, ""), program)
+            if path.is_file():
+                return str(path)
+    raise FileNotFoundError("Install Google Chrome or Microsoft Edge.")
 
 
 async def open_window():
     """Show the page in its own window and wait until it is closed."""
     # Without a separate profile, Chrome hands over to a running browser and exits at once.
     window = await asyncio.create_subprocess_exec(
-        "google-chrome", f"--app=http://127.0.0.1:{PORT}", f"--user-data-dir={CHROME_PROFILE}",
+        find_browser(), f"--app=http://127.0.0.1:{PORT}", f"--user-data-dir={CHROME_PROFILE}",
         "--window-size=1180,780", "--no-first-run", "--no-default-browser-check",
     )
     await window.wait()
@@ -255,7 +411,8 @@ async def until_stopped():
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(sig, stop.set)
+        # Not loop.add_signal_handler: Windows does not have it.
+        signal.signal(sig, lambda *_: loop.call_soon_threadsafe(stop.set))
     await stop.wait()
 
 
@@ -264,8 +421,10 @@ async def main(headless=False):
         start_server()
     except OSError:  # already running, perhaps as the service: show another window of it
         return None if headless else await open_window()
+    load_settings()
     lights = [asyncio.create_task(run_light("strip", Strip)), asyncio.create_task(run_light("lamp", Lamp)),
-              asyncio.create_task(run_keyboard())]
+              asyncio.create_task(run_keyboard()), asyncio.create_task(run_sound()),
+              asyncio.create_task(run_spotify())]
     try:
         await (until_stopped() if headless else open_window())
     finally:

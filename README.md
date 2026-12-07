@@ -1,6 +1,6 @@
 # LED Controller
 
-A Linux desktop app that controls three lights from one window:
+A Linux and Windows desktop app that controls three lights from one window:
 
 | Device | Connection | What you can control |
 |---|---|---|
@@ -14,7 +14,11 @@ A Linux desktop app that controls three lights from one window:
 
 ## Install
 
-You need Linux, Python 3, Bluetooth and Google Chrome. The app is developed on Ubuntu with Python 3.14.
+You need Python 3.11 or newer, Bluetooth and Google Chrome.
+
+### Linux
+
+The app is developed on Ubuntu with Python 3.14.
 
 ```bash
 git clone https://github.com/Sweekrit-B/led-controller.git
@@ -26,7 +30,7 @@ python3 -m venv .venv
 
 Closing the window quits the app, unless it runs in the background (below).
 
-### Run in the background
+#### Run in the background
 
 The lights can stay connected without the window, as a systemd user service. Other programs, such as a GNOME Shell
 extension, can then use the local server at `127.0.0.1:8765`, and opening the app shows a window of the running
@@ -42,7 +46,7 @@ systemctl --user enable --now led-controller.service
 Stop it with `systemctl --user disable --now led-controller.service`. Its log is in
 `journalctl --user -u led-controller`.
 
-### Keyboard access
+#### Keyboard access
 
 Linux does not let normal users talk to the keyboard's dongle. To allow it, install the udev rule once:
 
@@ -53,6 +57,88 @@ sudo udevadm trigger --subsystem-match=hidraw
 ```
 
 With this rule, any program you run can send commands to the keyboard and may be able to read some key presses.
+
+### Windows
+
+Microsoft Edge works if Chrome is not installed. In PowerShell:
+
+```powershell
+git clone https://github.com/Sweekrit-B/led-controller.git
+cd led-controller
+python -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\python app.py
+```
+
+The keyboard needs no extra setup. Its support on Windows has not been tested with a real keyboard yet.
+
+To add "LED Controller" to the Start menu, run this from the `led-controller` folder:
+
+```powershell
+$shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetFolderPath('Programs'))\LED Controller.lnk")
+$shortcut.TargetPath = "$PWD\.venv\Scripts\pythonw.exe"
+$shortcut.Arguments = "app.py"
+$shortcut.WorkingDirectory = "$PWD"
+$shortcut.Save()
+```
+
+To keep the lights connected without the window, make the same shortcut with `GetFolderPath('Startup')` in place of
+`GetFolderPath('Programs')` and `"app.py --headless"` as its arguments. It starts at your next sign-in. To stop it, delete
+that shortcut and run:
+
+```powershell
+Get-CimInstance Win32_Process -Filter "Name = 'pythonw.exe'" | Where-Object CommandLine -like "*app.py --headless*" |
+    ForEach-Object { Stop-Process -Id $_.ProcessId }
+```
+
+## Lights that follow sound
+
+Press **Sound sync** (**Sound** in a narrow window) on the strip or lamp screen. The light then changes with whatever
+this computer is playing, such as Spotify, a game or a video, and louder is brighter. It listens to the default sound
+output, not the microphone (unless you turn that on, below), and nothing is recorded. Choosing a color or effect, or using the power switch, ends it.
+
+Choose the colors on the **Sound** tab. Both lights share this choice.
+
+- **Spectrum:** bass is red, mids are green, treble is blue.
+- **Color range:** pick two colors. Low sounds take the first, high sounds the second, going around the color wheel
+  from the first to the second.
+- **Album cover:** cycles through the colors of the current song's cover. Needs Spotify (below). Without a song it
+  looks like Spectrum.
+
+Changes are deliberately smoothed, because fast flashing can trigger seizures. The keyboard cannot follow sound: it
+saves every change to its memory, which would wear it out.
+
+### Microphone
+
+For music from a PS5, TV or speaker, press **Use microphone** on the **Sound** tab. The lights then follow what the
+computer's default microphone hears, including voices and other noise. The microphone is open only while a light has
+sound sync on. The audio is analyzed on this computer and never saved or sent anywhere. It is off again each time the
+app starts.
+
+If the lights barely react, turn the music up, and turn off noise cancelling for the microphone in Windows or in the
+computer maker's utility: it is designed to remove exactly this kind of sound.
+
+### Spotify
+
+Connect Spotify for cover colors, and for music that plays on another device, such as a PS5. Spotify shares what is
+playing but not the sound, so for another device the lights drift through the colors at a steady brightness instead of
+following the beat. This happens whenever nothing is heard. To follow the beat, use the microphone (above).
+
+Set it up once:
+
+1. Sign in at [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) and create an app. Spotify
+   requires the app's owner to have Premium.
+2. Add `http://127.0.0.1:8765/spotify/callback` as its redirect URI and choose the Web API.
+3. If others will use your app, add their accounts to its user list (5 at most).
+4. Copy the app's **Client ID** (not the secret) into the **Sound** tab, press **Connect** and agree in the browser.
+
+The app can only read what is playing. The sign-in is saved in `spotify.json`, in `%LOCALAPPDATA%\led-controller`
+(Linux: `~/.local/share/led-controller`), and lasts 6 months. **Disconnect** deletes it. Spotify is only asked while
+sound sync is on.
+
+This is for personal use. Spotify's [developer policy](https://developer.spotify.com/policy) restricts analyzing its
+content and synchronizing recordings with visuals. It does not mention lights, but check it before you share or publish
+anything built on this.
 
 ## Before you use it with a keyboard
 
@@ -66,7 +152,7 @@ The keyboard protocol is unofficial. It was worked out by other people for AULA 
 
 - **A Bluetooth light is not found:** close its phone app. Each light accepts one connection at a time.
 - **The keyboard does not react:** press a key to wake it. The change is sent as soon as it answers.
-- **The strip still does not work:** quit the app and run `.venv/bin/python test.py`, which should turn the strip blue for 3 seconds.
+- **The strip still does not work:** quit the app and run `.venv/bin/python test.py` (Windows: `.venv\Scripts\python test.py`), which should turn the strip blue for 3 seconds.
 
 ## Development
 
@@ -77,6 +163,8 @@ Run the tests, which need no lights:
 ```bash
 .venv/bin/python test_app.py
 ```
+
+On Windows: `.venv\Scripts\python test_app.py`.
 
 ## Credits
 
