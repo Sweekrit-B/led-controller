@@ -93,9 +93,9 @@ systemctl --user restart pipewire pipewire-pulse wireplumber
 ```
 
 Choose the speaker as the output in Settings → Sound, and play Spotify on this computer, not on the speaker. AirPlay
-plays about 2 seconds late. With music playing through the speaker, press **Calibrate delay** on the **Sound** tab:
-the microphone listens for 10 seconds, compares what it hears with what this computer sent, and sets **Delay**. Nothing
-is recorded or kept. You can also move **Delay** by hand until the lights match what you hear.
+plays about 2 seconds late. Pause the music and press **Calibrate delay** on the **Sound** tab: it plays clicks through
+the speaker for about 15 seconds, the microphone hears when they arrive, and it sets **Delay**. Nothing is recorded or
+kept. You can also move **Delay** by hand until the lights match what you hear.
 
 ### Microphone
 

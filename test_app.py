@@ -233,6 +233,19 @@ heard = 0.3 * song[:ten] + beats.normal(0, 0.03, ten)  # the speaker plays older
 found, sure = sound.measure_delay(chunked(song[late:late + ten]), chunked(heard))
 assert abs(found - 1.93) < 0.02 and sure > sound.SURE, (found, sure)
 assert sound.measure_delay(chunked(song[:ten]), chunked(beats.normal(0, 0.05, ten)))[1] < sound.SURE
+# Calibrate's clicks come at uneven gaps, so they line up at the true delay only.
+track = sound.clicks()[:, 0]
+sent = np.zeros(len(track) + sound.RATE * 3)
+sent[:len(track)] = track
+room = 0.2 * np.roll(sent, int(2.37 * sound.RATE)) + beats.normal(0, 0.01, len(sent))
+found, sure = sound.measure_delay(chunked(sent), chunked(room))
+assert abs(found - 2.37) < 0.02 and sure > sound.SURE, (found, sure)
+# Chunks that arrive in batches (three at the time of the last) are still timed by their frames.
+step = sound.RATE // 20
+parts = [room[k * step:(k + 1) * step] for k in range(len(room) // step)]
+batched = [(((k // 3) * 3 + 3) * step / sound.RATE, np.stack([part] * 2, 1)) for k, part in enumerate(parts)]
+found, sure = sound.measure_delay(chunked(sent), sound.onsets(batched))
+assert abs(found - 2.37) < 0.02 and sure > sound.SURE, (found, sure)
 # The delay shows what was heard that long ago, and nothing when the gap is too old or not reached yet.
 held = sound.Delay()
 for i in range(40):  # 12 steps a second for about 3.3 s

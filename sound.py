@@ -25,7 +25,9 @@ DRIFT = 0.8  # brightness while the music plays somewhere else
 HOLD = 5  # seconds per cover color
 STYLES = ("spectrum", "range", "cover")
 MAX_DELAY = 5000  # ms. AirPlay to a Sonos takes about 2 s; the lights can wait this long for a speaker.
-CALIBRATE_SECONDS = 10  # long enough to compare 5 s of sound at the longest delay
+CALIBRATE_SECONDS = 8  # of clicks
+WAKE = 2.0  # seconds for the microphone to wake (about 1.3 s of junk, then a few loud transients) before the clicks
+CALIBRATE_TOTAL = WAKE + CALIBRATE_SECONDS + MAX_DELAY / 1000
 HOP = 0.01  # seconds. The delay is measured to about this.
 SURE = 6  # how far the best match must stand above the others, in standard deviations
 
@@ -134,22 +136,27 @@ class Painter:
 
 
 def onsets(chunks):
-    """(time read, samples) chunks to (times, onset strength) every HOP: how sharply the sound got louder, as a beat does."""
+    """(time read, samples) chunks of one recording, in order, to (times, onset strength) every HOP: how sharply the
+    sound got louder, as a click or a beat does, in its high frequencies (fans and hum stay low).
+
+    Chunks can arrive in batches, so each sample is timed by counting frames from the recording's start, taken from
+    the chunk that arrived soonest after its frames: delivery can only be late, never early."""
     hop = int(RATE * HOP)
-    times, energy = [], []
-    for end, samples in chunks:
-        mono = samples.mean(axis=1)
-        for i in range(len(mono) // hop):
-            energy.append(np.log(np.mean(mono[i * hop:(i + 1) * hop] ** 2) + 1e-10))
-            times.append(end - (len(mono) - (i + 1) * hop) / RATE)
-    energy = np.array(energy)
-    return np.array(times), np.maximum(np.diff(energy, prepend=energy[:1]), 0)
+    counts = np.cumsum([len(samples) for _, samples in chunks])
+    start = min(read - count / RATE for (read, _), count in zip(chunks, counts))
+    mono = np.concatenate([samples.mean(axis=1) for _, samples in chunks])
+    high = np.diff(mono, prepend=mono[:1])
+    energy = np.log(np.array([np.mean(high[i:i + hop] ** 2) for i in range(0, len(high) - hop + 1, hop)]) + 1e-10)
+    times = start + (np.arange(len(energy)) + 1) * hop / RATE
+    return times, np.maximum(np.diff(energy, prepend=energy[:1]), 0)
 
 
-def measure_delay(sent, heard):
+def measure_delay(sent, heard, since=None):
     """How much later the beats in `heard` (the microphone) come than in `sent` (this computer's output), in seconds,
-    and how clearly (standard deviations above the other delays). Both are (times, onsets) from onsets()."""
-    grid = np.arange(max(sent[0][0], heard[0][0]), min(sent[0][-1], heard[0][-1]), HOP)
+    and how clearly (standard deviations above the other delays). Both are (times, onsets) from onsets(); sound
+    before `since` is left out."""
+    first = max(sent[0][0], heard[0][0], since if since is not None else -np.inf)
+    grid = np.arange(first, min(sent[0][-1], heard[0][-1]), HOP)
     a, b = (np.interp(grid, times, strength) for times, strength in (sent, heard))
     a, b = ((x - x.mean()) / (x.std() + 1e-12) for x in (a, b))
     lags = range(min(int(MAX_DELAY / 1000 / HOP), len(grid) // 2) + 1)
@@ -158,41 +165,65 @@ def measure_delay(sent, heard):
     return best * HOP, float((scores[best] - scores.mean()) / (scores.std() + 1e-12))
 
 
-def calibrate(seconds=CALIBRATE_SECONDS):
-    """Listen to this computer's output and to the microphone at once, and return the speaker's delay in ms.
+def clicks(seconds=CALIBRATE_SECONDS, seed=7):
+    """Calibrate's click track, stereo: short bursts of noise at uneven gaps. A steady beat would match itself at every
+    multiple of its period, so the delay could not be told apart; uneven gaps line up at one delay only."""
+    rng = np.random.default_rng(seed)
+    track = np.zeros(int(RATE * seconds))
+    length = int(RATE * 0.03)
+    burst = rng.normal(0, 1, length) * np.exp(-np.arange(length) / (length / 3))
+    burst *= 0.9 / np.abs(burst).max()
+    at = 0.2
+    while at < seconds - 0.1:
+        track[int(at * RATE):int(at * RATE) + length] += burst
+        at += rng.uniform(0.3, 0.8)
+    return np.stack([track, track], axis=1)
 
-    Music must be playing through the speaker. Raises OSError with a message for the person when it cannot tell.
-    The sound is analyzed here and dropped; nothing is kept."""
+
+def calibrate(seconds=CALIBRATE_SECONDS):
+    """Play clicks through the speaker, listen to this computer's output and the microphone at once, and return the
+    speaker's delay in ms. Takes CALIBRATE_TOTAL seconds.
+
+    Raises OSError with a message for the person when it cannot tell. The sound is analyzed here and dropped."""
     import soundcard
 
     speaker = soundcard.default_speaker()
     sources = {"sent": soundcard.get_microphone(speaker.id + ".monitor", include_loopback=True),
                "heard": soundcard.default_microphone()}
-    chunks, errors = {name: [] for name in sources}, []
+    chunks, errors, started = {name: [] for name in sources}, [], []
+    end = time.monotonic() + WAKE + seconds + MAX_DELAY / 1000  # the last click may reach the room that late
 
     def record(name):
         try:
             with sources[name].recorder(samplerate=RATE, channels=2) as recorder:
-                end = time.monotonic() + seconds + 1.5  # plus the microphone's wake-up junk
                 while time.monotonic() < end:
                     samples = recorder.record(numframes=RATE // 20)
-                    if not junk(samples):
-                        chunks[name].append((time.monotonic(), samples))  # read as it arrives: when it was heard
+                    # Junk is kept as silence so that counting frames still times the rest (see onsets()).
+                    chunks[name].append((time.monotonic(), np.zeros_like(samples) if junk(samples) else samples))
+        except Exception as error:
+            errors.append(error)
+
+    def play():
+        try:
+            time.sleep(WAKE)  # the microphone sends junk while it wakes
+            started.append(time.monotonic())
+            speaker.play(clicks(seconds), samplerate=RATE)
         except Exception as error:
             errors.append(error)
 
     threads = [threading.Thread(target=record, args=(name,), daemon=True) for name in sources]
+    threads.append(threading.Thread(target=play, daemon=True))
     for thread in threads:
         thread.start()
     for thread in threads:
-        thread.join(seconds + 5)
-    if errors or not all(chunks.values()):
-        raise OSError(f"Could not listen: {errors[0] if errors else 'no sound arrived'}")
+        thread.join(max(0, end - time.monotonic()) + 5)
+    if errors or not all(chunks.values()) or not started:
+        raise OSError(f"Could not play or listen: {errors[0] if errors else 'no sound arrived'}")
     if max(float(np.sqrt(np.mean(samples ** 2))) for _, samples in chunks["sent"]) < 0.001:
-        raise OSError("Nothing is playing. Play music through the speaker, then calibrate.")
-    delay, sure = measure_delay(onsets(chunks["sent"]), onsets(chunks["heard"]))
+        raise OSError("The clicks did not play. Check that the speaker is this computer's sound output.")
+    delay, sure = measure_delay(onsets(chunks["sent"]), onsets(chunks["heard"]), since=started[0] - 0.1)
     if sure < SURE:
-        raise OSError("Could not pick out the speaker. Turn it up, keep the room quiet and try again.")
+        raise OSError("Could not hear the clicks from the speaker. Turn it up, pause the music and try again.")
     return int(round(delay * 100)) * 10
 
 

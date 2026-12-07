@@ -79,7 +79,7 @@ def parse_settings(new):
 
 
 def start_calibration():
-    """Measure the speaker's delay with the microphone, in the background, and set Delay to it."""
+    """Measure the speaker's delay with clicks and the microphone, in the background, and set Delay to it."""
     if calibration["state"] == "listening":
         return
 
@@ -93,7 +93,7 @@ def start_calibration():
         calibration["until"] = time.monotonic() + 20
 
     calibration.update(state="listening", until=float("inf"),
-                       message=f"Listening for {sound.CALIBRATE_SECONDS} s. Keep the music playing.")
+                       message=f"Playing clicks through the speaker for about {round(sound.CALIBRATE_TOTAL)} s.")
     asyncio.get_running_loop().create_task(measure())
 
 

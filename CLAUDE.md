@@ -32,7 +32,7 @@ Linux desktop app for two Bluetooth lights and a keyboard: a Daybetter LED strip
 ## Following sound
 
 - Sound comes through SoundCard's PulseAudio backend, which PipeWire serves. "This computer's sound" is the default output's monitor source.
-- The microphone is opt-in: off at every start, open only while a light follows sound with it on, or for the 10 s of Calibrate delay. Never store or send audio.
+- The microphone is opt-in: off at every start, open only while a light follows sound with it on, or for the 15 s of Calibrate delay. Never store or send audio.
 - Only the strip and lamp can. Never add the keyboard: it saves every write.
 - Keep the sharpest values in `FADING` (`sound.py`, smoothness 0) slow. Fast flashing can trigger seizures.
 - Colors from sound never switch a light on. Only pressing "Sound sync" does.
