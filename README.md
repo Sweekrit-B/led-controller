@@ -63,40 +63,53 @@ or another computer connect, and **Connect** to take it back. Disconnecting also
 ## Lights that follow sound
 
 Press **Sound sync** (**Sound** in a narrow window) on the strip or lamp screen. The light then changes with whatever
-this computer is playing, such as Spotify, a game or a video. It listens to the default sound
-output, not the microphone (unless you turn that on, below), and nothing is recorded. Choosing a color or effect, or using the power switch, ends it.
+this computer is playing, such as Spotify, a game or a video. It listens to the default sound output through
+PipeWire, not the microphone (unless you turn that on, below), and nothing is recorded. Choosing a color or effect,
+using the power switch or pressing **Disconnect** ends it. It is also off again after the app or its service restarts.
+The keyboard cannot follow sound: it saves every change to its memory, which would wear it out.
 
-Choose the colors on the **Sound** tab. Both lights share this choice.
-
-- **Spectrum:** bass is red, mids are green, treble is blue.
-- **Color range:** pick two colors. Low sounds take the first, high sounds the second, going around the color wheel
-  from the first to the second.
-- **Album cover:** cycles through the colors of the current song's cover. White and light grey show as pure white;
-  black and dark grey are left out, and a cover that is all black or grey gives pure white. Needs Spotify (below).
-  Without a song it looks like Spectrum.
+### How the light follows a song
 
 The light follows the shape of the song, not only its loudness:
 
-- **Brightness** compares the sound with the song's typical loud level, which rises within seconds and falls over half
-  a minute. Bass and beats count as much as loudness, because loud modern masters barely change in loudness from verse
-  to drop. Quiet breakdowns stay dim, and each beat adds a pulse.
+- **Brightness** compares the sound with the song's typical loud level, which rises within seconds and falls over
+  half a minute. Bass and beats count as much as loudness, because loud modern masters barely change in loudness
+  from verse to drop. Quiet breakdowns stay dim, and each beat adds a pulse.
 - **Build-ups** are found when beats come faster, the sound rises in pitch (risers) and gets stronger over 8 seconds.
   The color then washes toward white.
 - **The gap before a drop**, a silent or nearly silent moment after a build-up, nearly darkens the light.
-- **The drop** is the bass coming back after a build-up, also in half-time drops with fewer beats. The light flashes
-  white and to full brightness.
+- **The drop** is the bass coming back after a build-up, also in half-time drops with fewer beats. The light
+  flashes white and to full brightness.
 - **A new part of the song** (a sound unlike the seconds before) moves Album cover on to its next color at once.
 - **A new song**, from Spotify or after 3 seconds of silence, is measured against itself, not the last one.
 
-The **Sound** tab graphs the last 10 seconds: the song's level, the light, the build-up meter and lines at drops and
-new parts. It also shows the song Spotify is playing, with a link to it in Spotify.
+Brightness and color fade in and out instead of jumping, and the light never goes fully dark except in the gap
+before a drop. Even a drop's flash rises at a limited rate, because fast flashing can trigger seizures.
 
-Brightness and color fade in and out instead of jumping, and the light never goes fully dark except in the gap before a drop. This also keeps it from
-flashing, which can trigger seizures.
+### The Sound tab
 
-The **Smooth** slider, below Brightness on the **Sound** tab, sets how gentle this is. Higher values fade more slowly,
-cross-fade colors for longer and keep the brightness in a narrower range. Lower values follow the beat more sharply. The keyboard cannot follow sound: it
-saves every change to its memory, which would wear it out.
+From top to bottom:
+
+- **Now playing:** the song Spotify is playing, with its cover, artists, album, device and progress. Clicking it
+  opens the song in Spotify. It shows while sound sync is on and Spotify is connected (below).
+- **Graph:** the last 10 seconds of the song's level (white), the light's brightness (dashed orange), the build-up
+  meter (purple), lines at drops and new parts, shading in the gap before a drop, and a strip of the colors sent.
+  With a **Delay**, a dotted line marks the moment the light shows now.
+- **Colors**, shared by both lights:
+  - **Spectrum:** bass is red, mids are green, treble is blue.
+  - **Color range:** pick two colors. Low sounds take the first, high sounds the second, going around the color
+    wheel from the first to the second.
+  - **Album cover:** cycles through the colors of the current song's cover, shown below the buttons. White and
+    light grey show as pure white; black and dark grey are left out, and a cover that is all black or grey gives
+    pure white. Needs Spotify. Without a song it looks like Spectrum.
+- **Use microphone** and **Calibrate delay** (below).
+- **Disconnect Spotify**.
+
+The sliders below Brightness set how the light moves:
+
+- **Smooth:** higher values fade more slowly, cross-fade colors for longer and keep the brightness in a narrower
+  range. Lower values follow the beat more sharply.
+- **Delay:** holds the colors back, up to 5 seconds, for a speaker that plays late (below).
 
 ### A Sonos or other AirPlay speaker
 
@@ -163,7 +176,32 @@ The keyboard protocol is unofficial. It was worked out by other people for AULA 
 
 ## Development
 
-`app.py` runs the Bluetooth connections and a local web server, `keyboard.py` talks to the keyboard, and `index.html` is the whole interface. There is no build step. [CLAUDE.md](CLAUDE.md) has notes on how each device behaves.
+There is no build step.
+
+| File | What it does |
+|---|---|
+| `app.py` | Bluetooth connections, the sound sync loop and the local web server |
+| `sound.py` | Listening, the song analysis (`Mixer`), the light's color (`Painter`), Delay and Calibrate |
+| `spotify.py` | Spotify sign-in, what is playing, cover colors and device switching |
+| `keyboard.py` | The keyboard's dongle protocol |
+| `index.html` | The whole interface |
+
+[CLAUDE.md](CLAUDE.md) has notes on how each device behaves.
+
+The server listens only on `127.0.0.1:8765` and answers only requests addressed to it there. Other apps, such as the
+Isle GNOME extension, use it too:
+
+| Request | What it does |
+|---|---|
+| `GET /status` | Each light's connection, power, sound sync and messages, and the sound settings and song |
+| `POST /command` `{"device", "name", "value"}` | `power`, `brightness`, `color`, `effect` (strip), `sync`, `connection` (strip and lamp), or `lighting` (keyboard) |
+| `POST /settings` | Change the sound settings: `style`, `from`, `to`, `smooth`, `delay`, `mic` |
+| `GET /sound` | The last 10 seconds of sound sync, for the graph |
+| `POST /calibrate` | Start Calibrate delay |
+| `GET /spotify/player` | What Spotify plays and its devices |
+| `POST /spotify` | `{"action": "connect", "client_id"}`, `{"action": "device", "id"}` or `{"action": "disconnect"}` |
+
+POST requests need `Content-Type: application/json`.
 
 Run the tests, which need no lights:
 
