@@ -168,21 +168,27 @@ class Spotify:
 
 
 def cover_colors(data, most=5):
-    """Up to `most` strong colors of a picture, as (red, green, blue), in hue order."""
+    """Up to `most` strong colors of a picture, as (red, green, blue), in hue order, then pure white if white or light
+    grey is among them. Black, dark and grey parts are left out, as the lights cannot show them, so an all-black
+    cover gives none and sound sync colors it from the sound instead."""
     picture = Image.open(io.BytesIO(data)).convert("RGB").resize((48, 48))
     bins = [[0, 0, 0] for _ in range(12)]  # per twelfth of the color wheel: weight, hue, saturation
+    white = 0.0  # weight of white and light grey
     for count, pixel in picture.getcolors(48 * 48):
         hue, saturation, value = colorsys.rgb_to_hsv(*(c / 255 for c in pixel))
-        if saturation > 0.25 and value > 0.2:  # lights cannot show black, grey or brown well
+        if saturation > 0.25 and value > 0.2:
             weight = count * saturation * value
             found = bins[int(hue * 12 + 0.5) % 12]
             shifted = hue - 1 if hue > 23 / 24 else hue  # reds sit on both ends of the wheel
             found[0] += weight
             found[1] += shifted * weight
             found[2] += saturation * weight
-    strongest = sorted((b for b in bins if b[0] > 4), reverse=True)[:most]
-    strongest = [b for b in strongest if b[0] >= strongest[0][0] * 0.08]
-    if not strongest:
-        return [(255, 255, 255), (255, 170, 90)]  # a black and white cover
-    hues = sorted((hue / weight % 1, max(0.75, saturation / weight)) for weight, hue, saturation in strongest)
-    return [tuple(round(c * 255) for c in colorsys.hsv_to_rgb(hue, saturation, 1)) for hue, saturation in hues]
+        elif value >= 0.7:
+            white += count * value
+    candidates = [(found[0], found) for found in bins] + [(white, None)]  # None stands for white
+    strongest = sorted((c for c in candidates if c[0] > 4), key=lambda c: c[0], reverse=True)[:most]
+    strongest = [c for c in strongest if c[0] >= strongest[0][0] * 0.08] if strongest else []
+    hues = sorted((hue / weight % 1, max(0.75, saturation / weight)) for _, found in strongest if found
+                  for weight, hue, saturation in [found])
+    colors = [tuple(round(c * 255) for c in colorsys.hsv_to_rgb(hue, saturation, 1)) for hue, saturation in hues]
+    return colors + [(255, 255, 255)] * any(found is None for _, found in strongest)

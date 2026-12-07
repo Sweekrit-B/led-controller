@@ -275,7 +275,23 @@ picture.paste((20, 40, 220), (0, 20, 60, 40))
 buffer = io.BytesIO()
 picture.save(buffer, "PNG")
 found = spotify.cover_colors(buffer.getvalue())
-assert sorted(c.index(max(c)) for c in found) == [0, 2], found  # one red, one blue
+assert sorted(c.index(max(c)) for c in found) == [0, 2], found  # one red, one blue, and nothing for the black
+
+
+def colors_of(*fills):
+    picture = Image.new("RGB", (60, 60), (0, 0, 0))
+    for i, fill in enumerate(fills):
+        picture.paste(fill, (0, i * 20, 60, i * 20 + 20))
+    data = io.BytesIO()
+    picture.save(data, "PNG")
+    return spotify.cover_colors(data.getvalue())
+
+
+assert colors_of() == []  # all black: no colors, so sound sync colors it from the sound
+assert colors_of((40, 40, 40), (90, 90, 90)) == []  # dark greys too
+assert colors_of((250, 250, 250), (220, 220, 220)) == [(255, 255, 255)]  # white and light grey: pure white
+mixed = colors_of((200, 20, 20), (255, 255, 255))
+assert mixed[-1] == (255, 255, 255) and mixed[0].index(max(mixed[0])) == 0, mixed  # colors first, then white
 account = spotify.Spotify(Path(tempfile.gettempdir()) / "led-controller-test-unused.json")
 url = account.sign_in_url("a" * 32, "http://127.0.0.1:8765/spotify/callback")
 assert "code_challenge_method=S256" in url and "client_secret" not in url and not account.connected
