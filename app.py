@@ -133,7 +133,6 @@ def show_sound(rgb):
         # A light that was switched off, for example with its remote, stays off.
         if status[name]["connected"] and status[name]["power"] is not False:
             pending[name]["look"] = ("set_color", rgb)  # only the newest waits, so slow lights skip steps
-            status[name]["sound"] = ""
 
 
 def sound_failed(message):
@@ -149,6 +148,8 @@ async def run_sound():
 
     def hear(value):
         now = time.monotonic()
+        for name in synced:  # sound arrives, so any earlier "Cannot hear" no longer applies
+            status[name]["sound"] = ""
         delay.add(now, value)
         if value[0] is not None:
             heard["loud"] = now

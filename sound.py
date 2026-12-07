@@ -134,7 +134,9 @@ def listen(wanted, microphone, stopping, on_sound, on_error):
         try:
             import soundcard  # here, so that a computer without sound support can still run the rest
 
-            warnings.filterwarnings("ignore", category=soundcard.SoundcardRuntimeWarning)
+            # Only SoundCard's Windows backend has this warning class; asking for it on Linux raised every time.
+            if hasattr(soundcard, "SoundcardRuntimeWarning"):
+                warnings.filterwarnings("ignore", category=soundcard.SoundcardRuntimeWarning)
             room = microphone.is_set()
             default = soundcard.default_microphone if room else soundcard.default_speaker
             chosen = default()
