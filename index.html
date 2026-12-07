@@ -110,7 +110,7 @@ output { text-align: right; font-size: 15px; font-weight: 500; }
 input[type=range] { appearance: none; display: block; width: 100%; height: 42px; background: none; cursor: pointer; }
 input::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--track); }
 input::-webkit-slider-thumb { appearance: none; width: 36px; height: 24px; margin-top: -9px; border-radius: 12px; background: #fff; box-shadow: 0 1px 6px rgb(0 0 0 / .6); }
-#brightness, #speed, #smooth, #side input { --track: linear-gradient(90deg, #fff var(--value), var(--raised) var(--value)); }
+#brightness, #speed, #smooth, #delay, #side input { --track: linear-gradient(90deg, #fff var(--value), var(--raised) var(--value)); }
 #warmth { --track: linear-gradient(90deg, #b3d9ff, #fff, #ffa64d); }
 
 #tabs { display: flex; margin-bottom: 14px; padding: 4px; border-radius: 16px; background: rgb(0 0 0 / .5); }
@@ -139,23 +139,41 @@ input::-webkit-slider-thumb { appearance: none; width: 36px; height: 24px; margi
 
 #sound { display: grid; gap: 8px; align-content: start; min-height: 258px; }
 /* On the Sound tab, smoothness takes the place of warmth */
-.sounding .slider:has(#warmth), :root:not(.sounding) .slider:has(#smooth) { display: none; }
+.sounding .slider:has(#warmth), :root:not(.sounding) .slider:has(#smooth), :root:not(.sounding) .slider:has(#delay) { display: none; }
 #sound[hidden], #sound [hidden] { display: none; }
 #sound button { height: 36px; padding: 0 12px; border-radius: 12px; background: rgb(255 255 255 / .06); font-size: 13px; }
 #sound [aria-pressed=true] { background: #fff; color: #000; font-weight: 600; }
 #styles { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
-#listen { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-#mic { flex: none; }
-#styleHelp, #spotify p { color: var(--soft); font-size: 12.5px; overflow-wrap: anywhere; }
+#listen { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#styleHelp, #spotify p, #account p, #calibration { color: var(--soft); font-size: 12.5px; overflow-wrap: anywhere; }
 #range input { --track: linear-gradient(90deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); }
 #range .slider { grid-template-columns: 52px minmax(0, 1fr); }
 #range input::-webkit-slider-thumb { background: var(--thumb); border: 3px solid #fff; }
-#spotify { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid rgb(255 255 255 / .1); }
+#spotify { display: grid; gap: 8px; }
+#nowPlaying { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; grid-template-rows: auto 3px; gap: 8px 12px; align-items: center; padding: 8px; border-radius: 16px; background: rgb(255 255 255 / .06); color: inherit; text-decoration: none; }
+#nowPlaying[hidden] { display: none; }
+#nowPlaying:hover { background: rgb(255 255 255 / .1); }
+#art { width: 56px; height: 56px; border-radius: 8px; object-fit: cover; background: var(--raised); }
+#song { display: grid; min-width: 0; }
+#song > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#songName { font-size: 14px; font-weight: 600; }
+#songArtists { font-size: 13px; color: #ddd; }
+#songMeta, #openSpotify { font-size: 11.5px; color: var(--soft); }
+#openSpotify { align-self: start; }
+#progress { grid-column: 1 / -1; height: 3px; border-radius: 2px; background: rgb(255 255 255 / .12); overflow: hidden; }
+#progress i { display: block; width: 0; height: 100%; background: #1ed760; }
 #signIn, #account { display: flex; gap: 8px; align-items: center; }
 #clientId { flex: 1; height: 36px; padding: 0 12px; border: 1px solid rgb(255 255 255 / .15); border-radius: 12px; background: #000; font-size: 13px; }
-#account { justify-content: space-between; }
-#track { color: #fff; font-size: 13px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#account { justify-content: space-between; padding-top: 8px; border-top: 1px solid rgb(255 255 255 / .1); }
 #cover { display: flex; gap: 6px; }
+#scope { display: grid; gap: 6px; margin: 0; }
+#scopeCanvas { display: block; width: 100%; height: 132px; border-radius: 12px; background: rgb(255 255 255 / .04); }
+#bpm { margin-left: auto; color: #fff; }
+#scope figcaption { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--soft); font-size: 11.5px; }
+#scope .key::before { content: ""; display: inline-block; width: 12px; margin: 0 5px 3px 0; border-top: 2px solid var(--key); vertical-align: middle; }
+#scope .key.dashed::before { border-top-style: dashed; }
+#scope .key.mark::before { width: 0; height: 11px; margin-bottom: 0; border-top: 0; border-left: 2px solid var(--key); }
+#scope .key.mark.dotted::before { border-left-style: dotted; }
 #cover i { width: 18px; height: 18px; border-radius: 50%; }
 
 @media (min-width: 820px) {
@@ -192,6 +210,7 @@ input::-webkit-slider-thumb { appearance: none; width: 36px; height: 24px; margi
     <div class="slider"><label for="brightness">Brightness</label><input type="range" id="brightness" max="100"><output id="brightnessValue"></output></div>
     <div class="slider"><label for="warmth">Warmth</label><input type="range" id="warmth" min="-100" max="100"><output id="warmthValue"></output></div>
     <div class="slider"><label for="smooth">Smooth</label><input type="range" id="smooth" max="100"><output id="smoothValue"></output></div>
+    <div class="slider" title="Hold the colors back for a speaker that plays late, such as a Sonos over AirPlay"><label for="delay">Delay</label><input type="range" id="delay" max="5000" step="10"><output id="delayValue"></output></div>
     <div class="slider"><label for="speed">Speed</label><input type="range" id="speed" max="4"><output id="speedValue"></output></div>
   </section>
   <section class="panel" id="modes">
@@ -206,21 +225,32 @@ input::-webkit-slider-thumb { appearance: none; width: 36px; height: 24px; margi
     </div>
     <div id="options"></div>
     <div id="sound">
+      <div id="spotify">
+        <a id="nowPlaying" target="_blank" rel="noopener" hidden>
+          <img id="art" alt="">
+          <span id="song"><b id="songName"></b><span id="songArtists"></span><small id="songMeta"></small></span>
+          <small id="openSpotify">Open in Spotify</small>
+          <span id="progress"><i></i></span>
+        </a>
+        <p id="spotifyHelp">Spotify: paste the Client ID of your own developer app. Steps are in README.md.</p>
+        <div id="signIn"><input id="clientId" aria-label="Spotify Client ID" placeholder="Client ID" autocomplete="off" spellcheck="false"><button id="connect">Connect</button></div>
+      </div>
+      <figure id="scope">
+        <canvas id="scopeCanvas" role="img" aria-label="The last 10 seconds of sound sync: the song's level, the light's brightness, the build-up meter, drops and new parts, and the colors sent to the lights"></canvas>
+        <figcaption><span class="key" style="--key: #fff">Song level</span><span class="key dashed" style="--key: #ffb347">Light</span><span class="key" style="--key: #b48cff">Build-up</span><span class="key mark" style="--key: #fff">Drop</span><span class="key mark dotted" style="--key: #fff">New part</span><span id="bpm" title="The song's tempo. Smooth is set from it when a song starts."></span></figcaption>
+      </figure>
       <div id="styles" role="group" aria-label="Colors for sound sync">
         <button value="spectrum">Spectrum</button><button value="range">Color range</button><button value="cover">Album cover</button>
       </div>
-      <div id="listen"><p id="styleHelp"></p><button id="mic" title="Listen to the room, for music that plays on another device">Use microphone</button></div>
+      <p id="styleHelp"></p>
+      <div id="cover" aria-label="Colors from the cover"></div>
       <div id="range">
         <div class="slider"><label for="from">From</label><input type="range" id="from" max="359"></div>
         <div class="slider"><label for="to">To</label><input type="range" id="to" max="359"></div>
       </div>
-      <div id="spotify">
-        <p id="spotifyHelp">Spotify: paste the Client ID of your own developer app. Steps are in README.md.</p>
-        <div id="signIn"><input id="clientId" aria-label="Spotify Client ID" placeholder="Client ID" autocomplete="off" spellcheck="false"><button id="connect">Connect</button></div>
-        <div id="account"><p id="spotifyState"></p><button id="disconnect">Disconnect</button></div>
-        <a id="track" target="_blank" rel="noopener"></a>
-        <div id="cover" aria-label="Colors from the cover"></div>
-      </div>
+      <div id="listen"><button id="mic" title="Listen to the room, for music that plays on another device">Use microphone</button><button id="calibrate" title="Plays clicks through the speaker for about 15 s; the microphone hears when they arrive and sets Delay">Calibrate delay</button></div>
+      <p id="calibration" role="status" hidden></p>
+      <div id="account"><p id="spotifyState"></p><button id="disconnect">Disconnect Spotify</button></div>
     </div>
     <div id="side">
       <div id="sideStyles" role="group" aria-label="Side light style"></div>
@@ -781,7 +811,7 @@ function post(path, data) {
   })).catch(() => {});
 }
 
-let music = {style: 'spectrum', from: 260, to: 340, mic: false, smooth: 50, connected: false, track: null, message: ''};
+let music = {style: 'spectrum', from: 260, to: 340, mic: false, smooth: 50, delay: 0, connected: false, track: null, message: ''};
 function showMusic() {
   for (const button of $('styles').children) button.ariaPressed = button.value === music.style;
   $('styleHelp').textContent = STYLE_HELP[music.style];
@@ -789,6 +819,14 @@ function showMusic() {
   $('smooth').value = music.smooth;
   $('smooth').style.setProperty('--value', music.smooth + '%');
   $('smoothValue').value = music.smooth + '%';
+  $('bpm').textContent = music.bpm ? `${music.bpm} BPM` : '';
+  $('delay').value = music.delay;
+  $('delay').style.setProperty('--value', music.delay / 50 + '%');
+  $('delayValue').value = (music.delay / 1000).toFixed(2) + ' s';
+  const calibration = music.calibration ?? {state: 'idle', message: ''};
+  $('calibration').hidden = calibration.state === 'idle';
+  $('calibration').textContent = calibration.message;
+  $('calibrate').disabled = calibration.state === 'listening';
   $('range').hidden = music.style !== 'range';
   for (const id of ['from', 'to']) {
     $(id).value = music[id];
@@ -797,17 +835,33 @@ function showMusic() {
   const {connected, track, message} = music;
   $('spotifyHelp').hidden = $('signIn').hidden = connected;
   $('account').hidden = !connected;
-  $('spotifyState').textContent = message || (track ? `Playing on ${track.device}` : 'Spotify connected. Songs show while sound sync is on.');
-  // Spotify requires a link back with its track details
-  $('track').hidden = !track;
-  $('track').textContent = track ? `${track.title} (open in Spotify)` : '';
-  if (track?.url.startsWith('https://open.spotify.com/')) $('track').href = track.url;
-  else $('track').removeAttribute('href');
+  $('spotifyState').textContent = message || (track ? 'Spotify connected' : 'Spotify connected. The song shows while sound sync is on.');
+  // Spotify requires its content to link back to Spotify.
+  $('nowPlaying').hidden = !track;
+  if (track) {
+    $('songName').textContent = track.name ?? track.title;
+    $('songArtists').textContent = track.artists ?? '';
+    $('songMeta').textContent = [track.album, track.device && `on ${track.device}`].filter(Boolean).join(' · ');
+    if (track.image?.startsWith('https://i.scdn.co/') && $('art').src !== track.image) $('art').src = track.image;
+    if (track.url.startsWith('https://open.spotify.com/')) $('nowPlaying').href = track.url;
+    else $('nowPlaying').removeAttribute('href');
+    if (track.progress !== songProgress.from) Object.assign(songProgress, {from: track.progress, at: Date.now()});
+  }
+  showProgress();
+  $('cover').hidden = music.style !== 'cover';
   $('cover').replaceChildren(...(track?.colors ?? []).map(color => {
     const dot = document.createElement('i');
     dot.style.background = `rgb(${color})`;
     return dot;
   }));
+}
+
+// Spotify is asked every few seconds; in between, the bar moves on by the clock.
+const songProgress = {from: null, at: 0};
+function showProgress() {
+  const track = music.track;
+  const shown = track?.duration ? Math.min(1, (songProgress.from + Date.now() - songProgress.at) / track.duration) : 0;
+  $('progress').firstChild.style.width = `${shown * 100}%`;
 }
 
 function setMusic(change) {
@@ -818,8 +872,23 @@ function setMusic(change) {
 for (const button of $('styles').children) button.onclick = () => setMusic({style: button.value});
 for (const id of ['from', 'to']) $(id).oninput = e => setMusic({[id]: +e.target.value});
 $('smooth').oninput = e => setMusic({smooth: +e.target.value});
+$('delay').oninput = e => setMusic({delay: +e.target.value});
+$('calibrate').onclick = () => post('/calibrate', {});
 $('mic').onclick = () => setMusic({mic: !music.mic});
-$('connect').onclick = () => post('/spotify', {action: 'connect', client_id: $('clientId').value});
+// The server answers with Spotify's sign-in address; this window opens it, as the background service cannot.
+$('connect').onclick = async () => {
+  try {
+    const reply = await fetch('/spotify', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({action: 'connect', client_id: $('clientId').value}),
+    });
+    if (!reply.ok) throw new Error(reply.status);
+    window.open((await reply.json()).url, '_blank');
+    $('spotifyHelp').textContent = 'Agree in the Spotify window that opened, then come back here.';
+  } catch {
+    $('spotifyHelp').textContent = 'That is not a Client ID. Copy the 32 letters and digits from your app on the Spotify dashboard.';
+  }
+};
 $('disconnect').onclick = () => post('/spotify', {action: 'disconnect'});
 
 // Disconnect hands the light over to its phone app or another computer; Connect takes it back.
@@ -837,12 +906,101 @@ function showLink(shown) {
   $('link').textContent = released ? 'Connect' : 'Disconnect';
 }
 
+// The Sound tab's graph: the last 10 s of what was heard, the light's brightness and the colors sent. It is redrawn
+// four times a second, not animated, so it never flashes.
+const SCOPE_SECONDS = 10;
+let scope = null;
+async function readScope() {
+  if (tab === 'Sound' && !document.hidden) {
+    try {
+      scope = await (await fetch('/sound')).json();
+      showProgress();
+    } catch {
+      scope = null;
+    }
+    drawScope();
+  }
+  setTimeout(readScope, 250);
+}
+
+function drawScope() {
+  const canvas = $('scopeCanvas');
+  const width = canvas.clientWidth, height = canvas.clientHeight, ratio = devicePixelRatio || 1;
+  if (!width) return;
+  if (canvas.width !== Math.round(width * ratio)) [canvas.width, canvas.height] = [Math.round(width * ratio), Math.round(height * ratio)];
+  const c = canvas.getContext('2d');
+  c.setTransform(ratio, 0, 0, ratio, 0, 0);
+  c.clearRect(0, 0, width, height);
+  const strip = 14, top = 8, graph = height - strip - top - 8;
+  const x = ago => width * (1 + ago / SCOPE_SECONDS);
+  const y = level => top + graph * (1 - Math.max(0, Math.min(1, level)));
+  c.strokeStyle = 'rgb(255 255 255 / .07)';
+  c.lineWidth = 1;
+  for (let ago = -2; ago > -SCOPE_SECONDS; ago -= 2) {
+    c.beginPath(); c.moveTo(x(ago), top); c.lineTo(x(ago), top + graph); c.stroke();
+  }
+  if (!scope?.heard.length) {
+    c.fillStyle = '#b4b4ba';
+    c.font = '12px system-ui, sans-serif';
+    c.textAlign = 'center';
+    c.fillText('Turn on Sound sync to see the sound here', width / 2, height / 2);
+    return;
+  }
+  // Heard rows: [ago, song level, bass, mids, treble, build-up, drops, new parts, gap]. Older servers send fewer.
+  const heard = scope.heard;
+  const line = (rows, value, color, lineWidth, dash = [], fill = null) => {
+    c.strokeStyle = color; c.lineWidth = lineWidth; c.setLineDash(dash);
+    c.beginPath();
+    rows.forEach((row, k) => (k ? c.lineTo : c.moveTo).call(c, x(row[0]), y(value(row))));
+    c.stroke();
+    c.setLineDash([]);
+    if (fill) {
+      c.lineTo(x(rows.at(-1)[0]), y(0)); c.lineTo(x(rows[0][0]), y(0)); c.closePath();
+      c.fillStyle = fill; c.fill();
+    }
+  };
+  // The gap before a drop, shaded.
+  c.fillStyle = 'rgb(180 140 255 / .12)';
+  heard.forEach((row, k) => {
+    if (row[8]) c.fillRect(x(row[0]), top, x(heard[k + 1]?.[0] ?? 0) - x(row[0]) + 1, graph);
+  });
+  line(heard, row => row[5] ?? 0, '#b48cff', 1.5, [], 'rgb(180 140 255 / .18)');
+  line(heard, row => row[1], '#fff', 2, [], 'rgb(255 255 255 / .06)');
+  line(scope.shown, row => Math.max(row[1], row[2], row[3]) / 255, '#ffb347', 1.5, [4, 3]);
+  // Drops and new parts of the song, where their counts go up.
+  c.font = '11px system-ui, sans-serif'; c.textAlign = 'left'; c.fillStyle = '#fff';
+  heard.forEach((row, k) => {
+    const before = heard[k - 1];
+    if (!before || row[6] === undefined) return;
+    const drop = row[6] > before[6], part = row[7] !== before[7];
+    if (!drop && !part) return;
+    c.strokeStyle = '#fff'; c.lineWidth = drop ? 2 : 1; c.setLineDash(drop ? [] : [2, 3]);
+    c.beginPath(); c.moveTo(x(row[0]), top); c.lineTo(x(row[0]), top + graph); c.stroke();
+    c.setLineDash([]);
+    c.fillText(drop ? 'Drop' : 'New part', Math.min(x(row[0]) + 4, width - 52), top + graph - 4);
+  });
+  scope.shown.forEach(([ago, r, g, b], k) => {
+    c.fillStyle = `rgb(${r},${g},${b})`;
+    const end = scope.shown[k + 1]?.[0] ?? 0;
+    c.fillRect(x(ago), height - strip, x(end) - x(ago) + 1, strip);
+  });
+  // The light shows now what was heard Delay ago.
+  if (scope.delay > 0 && scope.delay / 1000 < SCOPE_SECONDS) {
+    const at = x(-scope.delay / 1000);
+    c.strokeStyle = 'rgb(255 255 255 / .45)'; c.setLineDash([2, 3]);
+    c.beginPath(); c.moveTo(at, top); c.lineTo(at, height - strip); c.stroke();
+    c.setLineDash([]);
+    c.fillStyle = '#b4b4ba'; c.font = '11px system-ui, sans-serif'; c.textAlign = 'left';
+    c.fillText('Light shows this now', Math.min(at + 4, width - 120), top + 10);
+  }
+}
+
 async function poll() {
   try {
     const reply = await (await fetch('/status')).json();
-    const {style, from, to, mic, smooth, ...spotify} = reply.music;
+    const {style, from, to, mic, smooth, delay, ...spotify} = reply.music; // spotify also holds calibration
     // Skip settings that may predate a change made here
-    Object.assign(music, spotify, Date.now() - lastSent > 2000 ? {style, from, to, mic, smooth} : {});
+    Object.assign(music, spotify, Date.now() - lastSent > 2000 ? {style, from, to, mic, smooth, delay} : {});
     showMusic();
     const {connected, power, message, sync, sound, released: free} = reply[device];
     $('message').textContent = sound || message;
@@ -866,6 +1024,7 @@ async function poll() {
 showMusic();
 showDevice(localStorage.device || 'strip');
 poll();
+readScope();
 }
 </script>
 </body>

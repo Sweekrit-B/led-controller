@@ -32,8 +32,11 @@ Linux and Windows desktop app for two Bluetooth lights and a keyboard: a Daybett
 
 ## Following sound
 
-- The microphone is opt-in: off at every start, open only while a light follows sound. Never store or send audio.
+- Sound comes through SoundCard. "This computer's sound" is the default output: its monitor source on Linux (PulseAudio, which PipeWire serves), loopback on Windows. Go through `output_of` (`sound.py`).
+- `junk` drops samples that only PipeWire produces. It is never true on Windows, where loud sound can pass 1.
+- The microphone is opt-in: off at every start, open only while a light follows sound with it on, or for the 15 s of Calibrate delay. Never store or send audio.
 - Only the strip and lamp can. Never add the keyboard: it saves every write.
+- Smooth is set from the tempo once per song (`follow_tempo` in `app.py`). A value chosen by hand stays until the next song.
 - Keep the sharpest values in `FADING` (`sound.py`, smoothness 0) slow. Fast flashing can trigger seizures.
 - Colors from sound never switch a light on. Only pressing "Sound sync" does.
 - Spotify gives no audio, and its beat analysis is closed to new apps. For other devices the colors only drift.

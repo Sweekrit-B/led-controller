@@ -3,6 +3,7 @@
 With --headless it keeps the connections and the local server without a window, to run in the background.
 """
 import asyncio
+import collections
 import json
 import os
 import signal
@@ -10,7 +11,6 @@ import sys
 import threading
 import time
 import urllib.parse
-import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -32,10 +32,19 @@ CHROME_PROFILE = (Path(os.environ["LOCALAPPDATA"]) if WINDOWS else Path.home() /
 pending = {"strip": {}, "lamp": {}, "keyboard": {}}
 status = {name: {"connected": False, "power": None, "message": "Starting", "sync": False, "sound": ""} for name in pending}
 synced = set()  # lights that follow sound
-settings = {"style": "spectrum", "from": 260, "to": 340, "mic": False, "smooth": 50}  # how they follow it. from and to are hues.
+# How they follow it. from and to are hues; delay (ms) holds the colors back for a speaker that buffers, such as AirPlay.
+settings = {"style": "spectrum", "from": 260, "to": 340, "mic": False, "smooth": 50, "delay": 0}
 SETTINGS_FILE = CHROME_PROFILE / "sound.json"
 account = spotify.Spotify(CHROME_PROFILE / "spotify.json")
 music = {"track": None, "message": ""}  # what Spotify is playing
+# Smooth is set once per song, from its tempo. heard: the song being heard. done: the last one that has its Smooth,
+# and its title in Spotify.
+auto = {"bpm": None, "heard": None, "done": None, "title": None}
+# The last HISTORY seconds of sound sync, for the page's graph: what was heard (loudness, bass, mids, treble) and
+# the color sent to the lights, each with its time.monotonic(). Kept in memory only.
+HISTORY = 10
+heard_history, shown_history = collections.deque(), collections.deque()
+calibration = {"state": "idle", "message": "", "until": 0}  # Calibrate measuring the speaker's delay; until: shown till then
 # Whether each Bluetooth light should be held. Disconnecting one lets its phone app or another computer connect.
 wanted = {"strip": True, "lamp": True}
 for name in wanted:
@@ -74,15 +83,58 @@ def parse_command(device, name, value):
 def parse_settings(new):
     """The sound settings with the page's changes. Raises on bad input."""
     merged = {**settings, **new}
-    if set(merged) != set(settings) or merged["style"] not in sound.STYLES or type(merged["mic"]) is not bool or not all(0 <= int(merged[k]) < 360 for k in ("from", "to")) or not 0 <= int(merged["smooth"]) <= 100:
+    if set(merged) != set(settings) or merged["style"] not in sound.STYLES or type(merged["mic"]) is not bool or not all(0 <= int(merged[k]) < 360 for k in ("from", "to")) or not 0 <= int(merged["smooth"]) <= 100 or not 0 <= int(merged["delay"]) <= sound.MAX_DELAY:
         raise ValueError("settings")
-    return {"style": merged["style"], "from": int(merged["from"]), "to": int(merged["to"]), "mic": merged["mic"], "smooth": int(merged["smooth"])}
+    return {"style": merged["style"], "from": int(merged["from"]), "to": int(merged["to"]), "mic": merged["mic"], "smooth": int(merged["smooth"]), "delay": int(merged["delay"])}
+
+
+def start_calibration():
+    """Measure the speaker's delay with clicks and the microphone, in the background, and set Delay to it."""
+    if calibration["state"] == "listening":
+        return
+
+    async def measure():
+        try:
+            delay = await asyncio.to_thread(sound.calibrate)
+            change_settings({"delay": delay})
+            calibration.update(state="done", message=f"Delay set to {delay / 1000:.2f} s.")
+        except Exception as error:  # OSError carries a message for the person; anything else is unexpected
+            calibration.update(state="failed", message=str(error) if isinstance(error, OSError) else "Calibrate failed.")
+        calibration["until"] = time.monotonic() + 20
+
+    calibration.update(state="listening", until=float("inf"),
+                       message=f"Playing clicks through the speaker for about {round(sound.CALIBRATE_TOTAL)} s.")
+    asyncio.get_running_loop().create_task(measure())
 
 
 def change_settings(new):
     settings.update(new)
     SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
     SETTINGS_FILE.write_text(json.dumps({**settings, "mic": False}), encoding="utf-8")  # the microphone starts off
+
+
+def follow_tempo(moment):
+    """Set Smooth when a song's tempo is first known. The slider stays free to change it."""
+    auto.update(heard=moment.get("song"), bpm=moment.get("tempo"))
+    if auto["bpm"] is None or auto["heard"] == auto["done"]:
+        return
+    title = music["track"] and music["track"]["title"]
+    same = title is not None and title == auto["title"]  # a song resumed after a pause keeps its Smooth
+    auto.update(done=auto["heard"], title=title)
+    if not same:
+        change_settings({"smooth": sound.smoothness_for(auto["bpm"])})
+
+
+def keep_smoothness():
+    """Smooth was chosen by hand, so leave it alone for the rest of this song."""
+    auto.update(done=auto["heard"], title=music["track"] and music["track"]["title"])
+
+
+def change_by_hand(new, names):
+    """A change from the page. names: the settings that it asked for."""
+    if "smooth" in names:
+        keep_smoothness()
+    change_settings(new)
 
 
 def load_settings():
@@ -135,7 +187,6 @@ def show_sound(rgb):
         # A light that was switched off, for example with its remote, stays off.
         if status[name]["connected"] and status[name]["power"] is not False:
             pending[name]["look"] = ("set_color", rgb)  # only the newest waits, so slow lights skip steps
-            status[name]["sound"] = ""
 
 
 def sound_failed(message):
@@ -143,19 +194,44 @@ def sound_failed(message):
         status[name]["sound"] = message
 
 
+def remember(history, now, values):
+    history.append((now, values))
+    while history and history[0][0] < now - HISTORY:
+        history.popleft()
+
+
+def recent_sound():
+    """The graph's data: entries as [seconds before now, values...], oldest first."""
+    now = time.monotonic()
+    ago = lambda history: [[round(at - now, 3), *values] for at, values in history if at >= now - HISTORY]
+    return {"delay": settings["delay"], "heard": ago(heard_history), "shown": ago(shown_history)}
+
+
 async def run_sound():
     """While any light follows sound, listen and color the lights."""
     loop = asyncio.get_running_loop()
-    heard = {"value": (None, None), "at": 0, "loud": 0}
+    heard = {"loud": 0}
+    delay = sound.Delay()
 
     def hear(value):
-        heard.update(value=value, at=time.monotonic())
+        now = time.monotonic()
+        for name in synced:  # sound arrives, so any earlier "Cannot hear" no longer applies
+            status[name]["sound"] = ""
+        delay.add(now, value)
+        bands = value[1] if value[1] is not None else (0, 0, 0)
+        moment = value[2] or {}
+        if synced:
+            follow_tempo(moment)
+        remember(heard_history, now, [round(value[0] or 0, 3), *(round(float(band), 3) for band in bands),
+                                      moment.get("build", 0), moment.get("drops", 0), moment.get("sections", 0),
+                                      int(bool(moment.get("gap")))])
         if value[0] is not None:
-            heard["loud"] = heard["at"]
+            heard["loud"] = now
 
-    wanted, microphone, stop = sound.start(lambda value: loop.call_soon_threadsafe(hear, value),
+    wanted, microphone, fresh, stop = sound.start(lambda value: loop.call_soon_threadsafe(hear, value),
                                lambda message: loop.call_soon_threadsafe(sound_failed, message))
     painter = sound.Painter()
+    title = None
     try:
         while True:
             (microphone.set if settings["mic"] else microphone.clear)()
@@ -163,15 +239,36 @@ async def run_sound():
             if synced:
                 now = time.monotonic()
                 track = music["track"]
+                if track and track["title"] != title:
+                    if title is not None:
+                        fresh.set()  # a new song is measured against itself, not the last one
+                    title = track["title"]
                 # Spotify says music is playing, but nothing is heard: it plays elsewhere, such as on a PS5.
                 drifting = bool(track) and now - heard["loud"] > 2
-                value = heard["value"] if now - heard["at"] < 0.5 else (None, None)
-                show_sound(painter.step(value, settings, track and track["colors"], drifting, now))
+                value = delay.value(now, settings["delay"])
+                color = painter.step(value, settings, track and track["colors"], drifting, now)
+                remember(shown_history, now, list(color))
+                show_sound(color)
             else:
                 painter = sound.Painter()  # so that the next time fades in from dim
+                auto["bpm"] = None
             await asyncio.sleep(sound.STEP)
     finally:
         await asyncio.to_thread(stop)
+
+
+def player():
+    """What Spotify plays and the devices it can play on, for other apps such as Isle. Asks Spotify each time."""
+    answer = {"connected": account.connected, "can_switch": account.can_switch, "playing": None, "devices": [],
+              "message": ""}
+    if account.connected:
+        try:
+            answer.update(playing=account.playing(), devices=account.devices())
+        except spotify.Wait:
+            answer["message"] = "Spotify asked for fewer requests. Trying again soon."
+        except Exception as error:  # no internet, or a reply that is not as expected
+            answer["message"] = str(error) or "Spotify did not answer."
+    return answer
 
 
 async def run_spotify():
@@ -362,8 +459,14 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/":
             self.reply(200, PAGE.read_bytes(), "text/html; charset=utf-8")
         elif url.path == "/status":
-            sounds = {**settings, **music, "connected": account.connected}
+            shown = calibration if time.monotonic() < calibration["until"] else {"state": "idle", "message": ""}
+            sounds = {**settings, **music, "connected": account.connected, "bpm": auto["bpm"],
+                      "calibration": {"state": shown["state"], "message": shown["message"]}}
             self.reply(200, json.dumps({**status, "music": sounds}).encode())
+        elif url.path == "/sound":
+            self.reply(200, json.dumps(recent_sound()).encode())
+        elif url.path == "/spotify/player":
+            self.reply(200, json.dumps(player()).encode())
         elif url.path == "/spotify/callback":
             self.finish_sign_in(dict(urllib.parse.parse_qsl(url.query)))
         else:
@@ -385,15 +488,26 @@ class Handler(BaseHTTPRequestHandler):
         try:
             body = self.rfile.read(int(self.headers["Content-Length"]))
             data = json.loads(body)
-            if self.path == "/settings":
-                action = change_settings, parse_settings(data)
+            if self.path == "/calibrate":
+                action = (start_calibration,)
+            elif self.path == "/settings":
+                action = change_by_hand, parse_settings(data), set(data)
             elif self.path == "/spotify":
                 if data["action"] == "connect":
                     redirect = f"http://127.0.0.1:{PORT}/spotify/callback"
-                    webbrowser.open(account.sign_in_url(data["client_id"].strip(), redirect))  # the usual browser
-                else:
+                    # The page opens it: the background service has no display to open a browser on.
+                    url = account.sign_in_url(data["client_id"].strip(), redirect)
+                    return self.reply(200, json.dumps({"url": url}).encode())
+                elif data["action"] == "device":
+                    try:
+                        account.transfer(data["id"])
+                    except (OSError, spotify.Wait) as error:
+                        return self.reply(502, str(error).encode(), "text/plain; charset=utf-8")
+                elif data["action"] == "disconnect":
                     account.disconnect()
                     music.update(track=None, message="")
+                else:
+                    raise ValueError("action")
                 return self.reply(204)
             elif data.get("name") == "connection":
                 action = set_connection, *parse_connection(**data)

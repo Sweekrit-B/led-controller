@@ -21,7 +21,10 @@ from PIL import Image
 AUTHORIZE = "https://accounts.spotify.com/authorize"
 TOKEN = "https://accounts.spotify.com/api/token"
 PLAYER = "https://api.spotify.com/v1/me/player?additional_types=track,episode"
-SCOPE = "user-read-playback-state"
+DEVICES = "https://api.spotify.com/v1/me/player/devices"
+TRANSFER = "https://api.spotify.com/v1/me/player"
+SWITCH = "user-modify-playback-state"  # needed to move playback to another device
+SCOPE = f"user-read-playback-state {SWITCH}"
 
 
 class Wait(Exception):
@@ -43,6 +46,11 @@ class Spotify:
     @property
     def connected(self):
         return "refresh_token" in self.saved
+
+    @property
+    def can_switch(self):
+        """Sign-ins from before device switching do not allow it."""
+        return SWITCH in self.saved.get("scope", "").split()
 
     def save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -80,15 +88,19 @@ class Spotify:
         with urllib.request.urlopen(TOKEN, urllib.parse.urlencode(form).encode(), timeout=5) as reply:
             tokens = json.load(reply)
         self.access, self.expires = tokens["access_token"], time.monotonic() + tokens["expires_in"] - 60
+        before = dict(self.saved)
         if tokens.get("refresh_token"):  # Spotify sometimes replaces it
             self.saved["refresh_token"] = tokens["refresh_token"]
+        if tokens.get("scope") is not None:
+            self.saved["scope"] = tokens["scope"]
+        if self.saved != before:
             self.save()
 
-    def playing(self):
-        """{"title", "url", "device", "colors"} of what is playing now, or None."""
+    def ask(self, url, method="GET", body=None):
+        """Spotify's JSON answer to a Web API call, or None for an empty one."""
         with self.lock:
             if not self.connected:
-                return None
+                raise OSError("Spotify is not connected.")
             if not self.access or time.monotonic() > self.expires:
                 try:
                     self.take_tokens({"grant_type": "refresh_token", "refresh_token": self.saved["refresh_token"]})
@@ -97,10 +109,15 @@ class Spotify:
                         raise
                     del self.saved["refresh_token"]  # sign-ins end after 6 months
                     raise OSError("Spotify signed you out. Connect it again.") from None
-            request = urllib.request.Request(PLAYER, headers={"Authorization": f"Bearer {self.access}"})
+            headers = {"Authorization": f"Bearer {self.access}"}
+        data = None
+        if body is not None:
+            data, headers["Content-Type"] = json.dumps(body).encode(), "application/json"
+        request = urllib.request.Request(url, data, headers, method=method)
         try:
             with urllib.request.urlopen(request, timeout=5) as reply:
-                state = json.load(reply) if reply.status == 200 else None  # 204: nothing is playing
+                text = reply.read()
+                return json.loads(text) if reply.status == 200 and text else None  # 204: nothing to say
         except urllib.error.HTTPError as error:
             if error.code == 429:
                 raise Wait(int(error.headers.get("Retry-After", 30))) from None
@@ -108,16 +125,44 @@ class Spotify:
                 self.access = None
             if error.code == 403:
                 raise OSError("Spotify refused. The developer app's owner needs Premium, and your account must be on its user list.") from None
+            if error.code == 404:
+                raise OSError("Spotify cannot reach that device now.") from None
             raise
+
+    def playing(self):
+        """{"title", "name", "artists", "album", "image", "progress", "duration", "url", "device", "colors"} of what is
+        playing now, or None. progress and duration are in ms; image is the cover's address at Spotify (about 300 px)."""
+        if not self.connected:
+            return None
+        state = self.ask(PLAYER)
         if not state or not state.get("is_playing") or not state.get("item"):
             return None
         item = state["item"]
         images = (item.get("album") or item).get("images") or []  # podcasts have no album
         artists = ", ".join(artist["name"] for artist in item.get("artists", []))
+        album = item.get("album") or {}
         return {"title": f"{item['name']} by {artists}" if artists else item["name"],
+                "name": item["name"], "artists": artists or (item.get("show") or {}).get("name", ""),
+                "album": album.get("name", ""),
+                "image": next((image["url"] for image in images if (image.get("width") or 0) <= 320), images[0]["url"]) if images else "",
+                "progress": state.get("progress_ms") or 0, "duration": item.get("duration_ms") or 0,
                 "url": item.get("external_urls", {}).get("spotify", ""),
                 "device": (state.get("device") or {}).get("name", ""),
                 "colors": self.colors_of(images[-1]["url"]) if images else []}  # the last one is the smallest
+
+    def devices(self):
+        """The account's Spotify Connect devices: {"id", "name", "type", "active"}. Speakers that are asleep can be missing."""
+        found = (self.ask(DEVICES) or {}).get("devices", [])
+        return [{"id": d["id"], "name": d.get("name", ""), "type": d.get("type", ""), "active": bool(d.get("is_active"))}
+                for d in found if d.get("id") and not d.get("is_restricted")]
+
+    def transfer(self, device_id):
+        """Move playback to a device from devices(). It keeps playing or paused as it was."""
+        if not (isinstance(device_id, str) and 0 < len(device_id) <= 128 and device_id.replace("_", "").replace("-", "").isalnum()):
+            raise ValueError("device")
+        if not self.can_switch:
+            raise OSError("Connect Spotify again in LED Controller to allow switching devices.")
+        self.ask(TRANSFER, "PUT", {"device_ids": [device_id]})
 
     def colors_of(self, url):
         if url != self.cover[0]:
@@ -129,21 +174,29 @@ class Spotify:
 
 
 def cover_colors(data, most=5):
-    """Up to `most` strong colors of a picture, as (red, green, blue), in hue order."""
+    """Up to `most` strong colors of a picture, as (red, green, blue), in hue order, then pure white if white or light
+    grey is among them. Black, dark and grey parts are left out, as the lights cannot show them; a cover with nothing
+    else, such as an all-black one, gives pure white."""
     picture = Image.open(io.BytesIO(data)).convert("RGB").resize((48, 48))
     bins = [[0, 0, 0] for _ in range(12)]  # per twelfth of the color wheel: weight, hue, saturation
+    white = 0.0  # weight of white and light grey
     for count, pixel in picture.getcolors(48 * 48):
         hue, saturation, value = colorsys.rgb_to_hsv(*(c / 255 for c in pixel))
-        if saturation > 0.25 and value > 0.2:  # lights cannot show black, grey or brown well
+        if saturation > 0.25 and value > 0.2:
             weight = count * saturation * value
             found = bins[int(hue * 12 + 0.5) % 12]
             shifted = hue - 1 if hue > 23 / 24 else hue  # reds sit on both ends of the wheel
             found[0] += weight
             found[1] += shifted * weight
             found[2] += saturation * weight
-    strongest = sorted((b for b in bins if b[0] > 4), reverse=True)[:most]
-    strongest = [b for b in strongest if b[0] >= strongest[0][0] * 0.08]
-    if not strongest:
-        return [(255, 255, 255), (255, 170, 90)]  # a black and white cover
-    hues = sorted((hue / weight % 1, max(0.75, saturation / weight)) for weight, hue, saturation in strongest)
-    return [tuple(round(c * 255) for c in colorsys.hsv_to_rgb(hue, saturation, 1)) for hue, saturation in hues]
+        elif value >= 0.7:
+            white += count * value
+    candidates = [(found[0], found) for found in bins] + [(white, None)]  # None stands for white
+    strongest = sorted((c for c in candidates if c[0] > 4), key=lambda c: c[0], reverse=True)[:most]
+    strongest = [c for c in strongest if c[0] >= strongest[0][0] * 0.08] if strongest else []
+    hues = sorted((hue / weight % 1, max(0.75, saturation / weight)) for _, found in strongest if found
+                  for weight, hue, saturation in [found])
+    colors = [tuple(round(c * 255) for c in colorsys.hsv_to_rgb(hue, saturation, 1)) for hue, saturation in hues]
+    if not strongest or any(found is None for _, found in strongest):
+        colors.append((255, 255, 255))
+    return colors
