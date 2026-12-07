@@ -9,7 +9,6 @@ import sys
 import threading
 import time
 import urllib.parse
-import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -404,7 +403,9 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/spotify":
                 if data["action"] == "connect":
                     redirect = f"http://127.0.0.1:{PORT}/spotify/callback"
-                    webbrowser.open(account.sign_in_url(data["client_id"].strip(), redirect))  # the usual browser
+                    # The page opens it: the background service has no display to open a browser on.
+                    url = account.sign_in_url(data["client_id"].strip(), redirect)
+                    return self.reply(200, json.dumps({"url": url}).encode())
                 elif data["action"] == "device":
                     try:
                         account.transfer(data["id"])

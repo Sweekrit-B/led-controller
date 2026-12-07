@@ -819,7 +819,20 @@ for (const button of $('styles').children) button.onclick = () => setMusic({styl
 for (const id of ['from', 'to']) $(id).oninput = e => setMusic({[id]: +e.target.value});
 $('smooth').oninput = e => setMusic({smooth: +e.target.value});
 $('mic').onclick = () => setMusic({mic: !music.mic});
-$('connect').onclick = () => post('/spotify', {action: 'connect', client_id: $('clientId').value});
+// The server answers with Spotify's sign-in address; this window opens it, as the background service cannot.
+$('connect').onclick = async () => {
+  try {
+    const reply = await fetch('/spotify', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({action: 'connect', client_id: $('clientId').value}),
+    });
+    if (!reply.ok) throw new Error(reply.status);
+    window.open((await reply.json()).url, '_blank');
+    $('spotifyHelp').textContent = 'Agree in the Spotify window that opened, then come back here.';
+  } catch {
+    $('spotifyHelp').textContent = 'That is not a Client ID. Copy the 32 letters and digits from your app on the Spotify dashboard.';
+  }
+};
 $('disconnect').onclick = () => post('/spotify', {action: 'disconnect'});
 
 // Disconnect hands the light over to its phone app or another computer; Connect takes it back.
