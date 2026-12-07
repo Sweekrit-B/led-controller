@@ -143,7 +143,10 @@ def listen(wanted, microphone, stopping, on_sound, on_error):
             # PulseAudio and PipeWire name what a speaker plays "<speaker>.monitor". SoundCard matches only that exact id.
             source = chosen if room else soundcard.get_microphone(chosen.id + ".monitor", include_loopback=True)
             mixer = Mixer(room)
-            with source.recorder(samplerate=RATE, channels=1 if room else 2) as recorder:
+            # Stereo even for the microphone: SoundCard's mono capture returns garbage from PipeWire (a constant near -1.1).
+            with source.recorder(samplerate=RATE, channels=2) as recorder:
+                # The first frames after opening can be junk near full scale, which would set `loudest` for seconds.
+                recorder.record(numframes=RATE // 10)
                 check = time.monotonic() + 2
                 while wanted.is_set() and not stopping.is_set() and microphone.is_set() == room:
                     on_sound(mixer.step(recorder.record(numframes=int(RATE * STEP))))
