@@ -794,10 +794,10 @@ function showMusic() {
   $('delay').value = music.delay;
   $('delay').style.setProperty('--value', music.delay / 50 + '%');
   $('delayValue').value = (music.delay / 1000).toFixed(2) + ' s';
-  const {state, message} = music.calibration ?? {state: 'idle', message: ''};
-  $('calibration').hidden = state === 'idle';
-  $('calibration').textContent = message;
-  $('calibrate').disabled = state === 'listening';
+  const calibration = music.calibration ?? {state: 'idle', message: ''};
+  $('calibration').hidden = calibration.state === 'idle';
+  $('calibration').textContent = calibration.message;
+  $('calibrate').disabled = calibration.state === 'listening';
   $('range').hidden = music.style !== 'range';
   for (const id of ['from', 'to']) {
     $(id).value = music[id];
