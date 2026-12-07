@@ -34,6 +34,7 @@ settings = {"style": "spectrum", "from": 260, "to": 340, "mic": False, "smooth":
 SETTINGS_FILE = CHROME_PROFILE / "sound.json"
 account = spotify.Spotify(CHROME_PROFILE / "spotify.json")
 music = {"track": None, "message": ""}  # what Spotify is playing
+calibration = {"state": "idle", "message": "", "until": 0}  # Calibrate measuring the speaker's delay; until: shown till then
 # Whether each Bluetooth light should be held. Disconnecting one lets its phone app or another computer connect.
 wanted = {"strip": True, "lamp": True}
 for name in wanted:
@@ -75,6 +76,25 @@ def parse_settings(new):
     if set(merged) != set(settings) or merged["style"] not in sound.STYLES or type(merged["mic"]) is not bool or not all(0 <= int(merged[k]) < 360 for k in ("from", "to")) or not 0 <= int(merged["smooth"]) <= 100 or not 0 <= int(merged["delay"]) <= sound.MAX_DELAY:
         raise ValueError("settings")
     return {"style": merged["style"], "from": int(merged["from"]), "to": int(merged["to"]), "mic": merged["mic"], "smooth": int(merged["smooth"]), "delay": int(merged["delay"])}
+
+
+def start_calibration():
+    """Measure the speaker's delay with the microphone, in the background, and set Delay to it."""
+    if calibration["state"] == "listening":
+        return
+
+    async def measure():
+        try:
+            delay = await asyncio.to_thread(sound.calibrate)
+            change_settings({"delay": delay})
+            calibration.update(state="done", message=f"Delay set to {delay / 1000:.2f} s.")
+        except Exception as error:  # OSError carries a message for the person; anything else is unexpected
+            calibration.update(state="failed", message=str(error) if isinstance(error, OSError) else "Calibrate failed.")
+        calibration["until"] = time.monotonic() + 20
+
+    calibration.update(state="listening", until=float("inf"),
+                       message=f"Listening for {sound.CALIBRATE_SECONDS} s. Keep the music playing.")
+    asyncio.get_running_loop().create_task(measure())
 
 
 def change_settings(new):
@@ -377,7 +397,9 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/":
             self.reply(200, PAGE.read_bytes(), "text/html; charset=utf-8")
         elif url.path == "/status":
-            sounds = {**settings, **music, "connected": account.connected}
+            shown = calibration if time.monotonic() < calibration["until"] else {"state": "idle", "message": ""}
+            sounds = {**settings, **music, "connected": account.connected,
+                      "calibration": {"state": shown["state"], "message": shown["message"]}}
             self.reply(200, json.dumps({**status, "music": sounds}).encode())
         elif url.path == "/spotify/player":
             self.reply(200, json.dumps(player()).encode())
@@ -402,7 +424,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             body = self.rfile.read(int(self.headers["Content-Length"]))
             data = json.loads(body)
-            if self.path == "/settings":
+            if self.path == "/calibrate":
+                action = (start_calibration,)
+            elif self.path == "/settings":
                 action = change_settings, parse_settings(data)
             elif self.path == "/spotify":
                 if data["action"] == "connect":

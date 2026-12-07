@@ -145,7 +145,7 @@ input::-webkit-slider-thumb { appearance: none; width: 36px; height: 24px; margi
 #sound [aria-pressed=true] { background: #fff; color: #000; font-weight: 600; }
 #styles { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
 #listen { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-#mic { flex: none; }
+#mic, #calibrate { flex: none; }
 #styleHelp, #spotify p { color: var(--soft); font-size: 12.5px; overflow-wrap: anywhere; }
 #range input { --track: linear-gradient(90deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); }
 #range .slider { grid-template-columns: 52px minmax(0, 1fr); }
@@ -192,7 +192,7 @@ input::-webkit-slider-thumb { appearance: none; width: 36px; height: 24px; margi
     <div class="slider"><label for="brightness">Brightness</label><input type="range" id="brightness" max="100"><output id="brightnessValue"></output></div>
     <div class="slider"><label for="warmth">Warmth</label><input type="range" id="warmth" min="-100" max="100"><output id="warmthValue"></output></div>
     <div class="slider"><label for="smooth">Smooth</label><input type="range" id="smooth" max="100"><output id="smoothValue"></output></div>
-    <div class="slider" title="Hold the colors back for a speaker that plays late, such as a Sonos over AirPlay"><label for="delay">Delay</label><input type="range" id="delay" max="5000" step="100"><output id="delayValue"></output></div>
+    <div class="slider" title="Hold the colors back for a speaker that plays late, such as a Sonos over AirPlay"><label for="delay">Delay</label><input type="range" id="delay" max="5000" step="10"><output id="delayValue"></output></div>
     <div class="slider"><label for="speed">Speed</label><input type="range" id="speed" max="4"><output id="speedValue"></output></div>
   </section>
   <section class="panel" id="modes">
@@ -210,7 +210,8 @@ input::-webkit-slider-thumb { appearance: none; width: 36px; height: 24px; margi
       <div id="styles" role="group" aria-label="Colors for sound sync">
         <button value="spectrum">Spectrum</button><button value="range">Color range</button><button value="cover">Album cover</button>
       </div>
-      <div id="listen"><p id="styleHelp"></p><button id="mic" title="Listen to the room, for music that plays on another device">Use microphone</button></div>
+      <div id="listen"><p id="styleHelp"></p><button id="mic" title="Listen to the room, for music that plays on another device">Use microphone</button><button id="calibrate" title="Play music through the speaker, then press: the microphone listens for 10 s and sets Delay">Calibrate delay</button></div>
+      <p id="calibration" role="status" hidden></p>
       <div id="range">
         <div class="slider"><label for="from">From</label><input type="range" id="from" max="359"></div>
         <div class="slider"><label for="to">To</label><input type="range" id="to" max="359"></div>
@@ -792,7 +793,11 @@ function showMusic() {
   $('smoothValue').value = music.smooth + '%';
   $('delay').value = music.delay;
   $('delay').style.setProperty('--value', music.delay / 50 + '%');
-  $('delayValue').value = (music.delay / 1000).toFixed(1) + ' s';
+  $('delayValue').value = (music.delay / 1000).toFixed(2) + ' s';
+  const {state, message} = music.calibration ?? {state: 'idle', message: ''};
+  $('calibration').hidden = state === 'idle';
+  $('calibration').textContent = message;
+  $('calibrate').disabled = state === 'listening';
   $('range').hidden = music.style !== 'range';
   for (const id of ['from', 'to']) {
     $(id).value = music[id];
@@ -823,6 +828,7 @@ for (const button of $('styles').children) button.onclick = () => setMusic({styl
 for (const id of ['from', 'to']) $(id).oninput = e => setMusic({[id]: +e.target.value});
 $('smooth').oninput = e => setMusic({smooth: +e.target.value});
 $('delay').oninput = e => setMusic({delay: +e.target.value});
+$('calibrate').onclick = () => post('/calibrate', {});
 $('mic').onclick = () => setMusic({mic: !music.mic});
 // The server answers with Spotify's sign-in address; this window opens it, as the background service cannot.
 $('connect').onclick = async () => {
@@ -858,7 +864,7 @@ function showLink(shown) {
 async function poll() {
   try {
     const reply = await (await fetch('/status')).json();
-    const {style, from, to, mic, smooth, delay, ...spotify} = reply.music;
+    const {style, from, to, mic, smooth, delay, ...spotify} = reply.music; // spotify also holds calibration
     // Skip settings that may predate a change made here
     Object.assign(music, spotify, Date.now() - lastSent > 2000 ? {style, from, to, mic, smooth, delay} : {});
     showMusic();

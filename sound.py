@@ -25,6 +25,15 @@ DRIFT = 0.8  # brightness while the music plays somewhere else
 HOLD = 5  # seconds per cover color
 STYLES = ("spectrum", "range", "cover")
 MAX_DELAY = 5000  # ms. AirPlay to a Sonos takes about 2 s; the lights can wait this long for a speaker.
+CALIBRATE_SECONDS = 10  # long enough to compare 5 s of sound at the longest delay
+HOP = 0.01  # seconds. The delay is measured to about this.
+SURE = 6  # how far the best match must stand above the others, in standard deviations
+
+
+def junk(samples):
+    """True for what PipeWire sends while a source wakes up (about 1.3 s for this laptop's microphone): a constant
+    near 1.15. Real samples stay within -1 to 1."""
+    return float(np.abs(samples).max()) > 1.0
 
 
 class Mixer:
@@ -124,6 +133,69 @@ class Painter:
         return tuple(int(c) for c in np.clip(self.color * self.level * 255, 0, 255).round())
 
 
+def onsets(chunks):
+    """(time read, samples) chunks to (times, onset strength) every HOP: how sharply the sound got louder, as a beat does."""
+    hop = int(RATE * HOP)
+    times, energy = [], []
+    for end, samples in chunks:
+        mono = samples.mean(axis=1)
+        for i in range(len(mono) // hop):
+            energy.append(np.log(np.mean(mono[i * hop:(i + 1) * hop] ** 2) + 1e-10))
+            times.append(end - (len(mono) - (i + 1) * hop) / RATE)
+    energy = np.array(energy)
+    return np.array(times), np.maximum(np.diff(energy, prepend=energy[:1]), 0)
+
+
+def measure_delay(sent, heard):
+    """How much later the beats in `heard` (the microphone) come than in `sent` (this computer's output), in seconds,
+    and how clearly (standard deviations above the other delays). Both are (times, onsets) from onsets()."""
+    grid = np.arange(max(sent[0][0], heard[0][0]), min(sent[0][-1], heard[0][-1]), HOP)
+    a, b = (np.interp(grid, times, strength) for times, strength in (sent, heard))
+    a, b = ((x - x.mean()) / (x.std() + 1e-12) for x in (a, b))
+    lags = range(min(int(MAX_DELAY / 1000 / HOP), len(grid) // 2) + 1)
+    scores = np.array([np.mean(a[:len(grid) - lag] * b[lag:]) for lag in lags])
+    best = int(scores.argmax())
+    return best * HOP, float((scores[best] - scores.mean()) / (scores.std() + 1e-12))
+
+
+def calibrate(seconds=CALIBRATE_SECONDS):
+    """Listen to this computer's output and to the microphone at once, and return the speaker's delay in ms.
+
+    Music must be playing through the speaker. Raises OSError with a message for the person when it cannot tell.
+    The sound is analyzed here and dropped; nothing is kept."""
+    import soundcard
+
+    speaker = soundcard.default_speaker()
+    sources = {"sent": soundcard.get_microphone(speaker.id + ".monitor", include_loopback=True),
+               "heard": soundcard.default_microphone()}
+    chunks, errors = {name: [] for name in sources}, []
+
+    def record(name):
+        try:
+            with sources[name].recorder(samplerate=RATE, channels=2) as recorder:
+                end = time.monotonic() + seconds + 1.5  # plus the microphone's wake-up junk
+                while time.monotonic() < end:
+                    samples = recorder.record(numframes=RATE // 20)
+                    if not junk(samples):
+                        chunks[name].append((time.monotonic(), samples))  # read as it arrives: when it was heard
+        except Exception as error:
+            errors.append(error)
+
+    threads = [threading.Thread(target=record, args=(name,), daemon=True) for name in sources]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(seconds + 5)
+    if errors or not all(chunks.values()):
+        raise OSError(f"Could not listen: {errors[0] if errors else 'no sound arrived'}")
+    if max(float(np.sqrt(np.mean(samples ** 2))) for _, samples in chunks["sent"]) < 0.001:
+        raise OSError("Nothing is playing. Play music through the speaker, then calibrate.")
+    delay, sure = measure_delay(onsets(chunks["sent"]), onsets(chunks["heard"]))
+    if sure < SURE:
+        raise OSError("Could not pick out the speaker. Turn it up, keep the room quiet and try again.")
+    return int(round(delay * 100)) * 10
+
+
 def listen(wanted, microphone, stopping, on_sound, on_error):
     """Run in its own thread. While `wanted` is set, call on_sound for each step of the sound.
 
@@ -145,11 +217,11 @@ def listen(wanted, microphone, stopping, on_sound, on_error):
             mixer = Mixer(room)
             # Stereo even for the microphone: SoundCard's mono capture returns garbage from PipeWire (a constant near -1.1).
             with source.recorder(samplerate=RATE, channels=2) as recorder:
-                # The first frames after opening can be junk near full scale, which would set `loudest` for seconds.
-                recorder.record(numframes=RATE // 10)
                 check = time.monotonic() + 2
                 while wanted.is_set() and not stopping.is_set() and microphone.is_set() == room:
-                    on_sound(mixer.step(recorder.record(numframes=int(RATE * STEP))))
+                    samples = recorder.record(numframes=int(RATE * STEP))
+                    if not junk(samples):  # junk would set the loudness reference for seconds
+                        on_sound(mixer.step(samples))
                     if time.monotonic() > check:
                         if default().id != chosen.id:
                             break  # headphones were plugged in or out: listen to the new device

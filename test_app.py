@@ -209,6 +209,30 @@ app.load_settings()
 assert app.settings["from"] == 5 and app.settings["mic"] is False  # off again after a restart
 assert app.parse_settings({"style": "range", "from": 10})["from"] == 10
 assert app.parse_settings({"delay": 2000})["delay"] == 2000
+# PipeWire's wake-up junk is dropped; loud real sound and silence are not.
+assert sound.junk(np.full((400, 2), 1.1496)) and sound.junk(np.full((400, 2), -1.135))
+assert not sound.junk(np.zeros((400, 2))) and not sound.junk(np.full((400, 2), 0.99))
+# Calibrate: finds how late the microphone hears the beats this computer sends, and refuses noise.
+beats = np.random.default_rng(1)
+song = beats.normal(0, 0.02, sound.RATE * 13)
+for start in np.cumsum(beats.uniform(0.2, 0.6, 60)):
+    at = int(start * sound.RATE)
+    if at < len(song) - 4800:
+        song[at:at + 4800] += beats.normal(0, 0.4, 4800) * np.exp(-np.arange(4800) / 600)
+
+
+def chunked(signal):
+    step = sound.RATE // 20
+    return sound.onsets([((k + 1) * step / sound.RATE, np.stack([signal[k * step:(k + 1) * step]] * 2, 1))
+                         for k in range(len(signal) // step)])
+
+
+ten = sound.RATE * 10
+late = int(1.93 * sound.RATE)
+heard = 0.3 * song[:ten] + beats.normal(0, 0.03, ten)  # the speaker plays older sound, quieter, in a noisy room
+found, sure = sound.measure_delay(chunked(song[late:late + ten]), chunked(heard))
+assert abs(found - 1.93) < 0.02 and sure > sound.SURE, (found, sure)
+assert sound.measure_delay(chunked(song[:ten]), chunked(beats.normal(0, 0.05, ten)))[1] < sound.SURE
 # The delay shows what was heard that long ago, and nothing when the gap is too old or not reached yet.
 held = sound.Delay()
 for i in range(40):  # 12 steps a second for about 3.3 s
