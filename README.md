@@ -105,7 +105,9 @@ Set it up once:
 3. If others will use your app, add their accounts to its user list (5 at most).
 4. Copy the app's **Client ID** (not the secret) into the **Sound** tab, press **Connect** and agree in the browser.
 
-The app can only read what is playing. The sign-in is saved in `spotify.json`, in `~/.local/share/led-controller`, and lasts 6 months. **Disconnect** deletes it. Spotify is only asked while
+The app can read what is playing and move it to another Spotify Connect device, such as a Sonos speaker (other apps,
+such as the Isle GNOME extension, do this through `GET /spotify/player` and `POST /spotify` with
+`{"action": "device", "id": ...}`). Sign-ins made before device switching need **Connect** again to allow it. The sign-in is saved in `spotify.json`, in `~/.local/share/led-controller`, and lasts 6 months. **Disconnect** deletes it. Spotify is only asked while
 sound sync is on.
 
 This is for personal use. Spotify's [developer policy](https://developer.spotify.com/policy) restricts analyzing its

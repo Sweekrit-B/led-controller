@@ -172,6 +172,20 @@ async def run_sound():
         await asyncio.to_thread(stop)
 
 
+def player():
+    """What Spotify plays and the devices it can play on, for other apps such as Isle. Asks Spotify each time."""
+    answer = {"connected": account.connected, "can_switch": account.can_switch, "playing": None, "devices": [],
+              "message": ""}
+    if account.connected:
+        try:
+            answer.update(playing=account.playing(), devices=account.devices())
+        except spotify.Wait:
+            answer["message"] = "Spotify asked for fewer requests. Trying again soon."
+        except Exception as error:  # no internet, or a reply that is not as expected
+            answer["message"] = str(error) or "Spotify did not answer."
+    return answer
+
+
 async def run_spotify():
     """Ask Spotify what is playing while any light follows sound."""
     while True:
@@ -362,6 +376,8 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/status":
             sounds = {**settings, **music, "connected": account.connected}
             self.reply(200, json.dumps({**status, "music": sounds}).encode())
+        elif url.path == "/spotify/player":
+            self.reply(200, json.dumps(player()).encode())
         elif url.path == "/spotify/callback":
             self.finish_sign_in(dict(urllib.parse.parse_qsl(url.query)))
         else:
@@ -389,9 +405,16 @@ class Handler(BaseHTTPRequestHandler):
                 if data["action"] == "connect":
                     redirect = f"http://127.0.0.1:{PORT}/spotify/callback"
                     webbrowser.open(account.sign_in_url(data["client_id"].strip(), redirect))  # the usual browser
-                else:
+                elif data["action"] == "device":
+                    try:
+                        account.transfer(data["id"])
+                    except (OSError, spotify.Wait) as error:
+                        return self.reply(502, str(error).encode(), "text/plain; charset=utf-8")
+                elif data["action"] == "disconnect":
                     account.disconnect()
                     music.update(track=None, message="")
+                else:
+                    raise ValueError("action")
                 return self.reply(204)
             elif data.get("name") == "connection":
                 action = set_connection, *parse_connection(**data)

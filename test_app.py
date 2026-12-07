@@ -217,6 +217,7 @@ for bad in [{"style": "strobe"}, {"from": 360}, {"to": "x"}, {"other": 1}, {"mic
 
 # Spotify: cover colors, and a sign-in that only answers itself. Nothing here reaches Spotify.
 import io
+import urllib.parse
 
 import spotify
 from PIL import Image
@@ -237,6 +238,22 @@ for bad in [lambda: account.finish_sign_in("code", "wrong"), lambda: account.sig
     except ValueError:
         continue
     raise AssertionError("accepted a bad sign-in")
+# Device switching: asks for the scope, checks the ID, and refuses sign-ins that predate it.
+assert "user-modify-playback-state" in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["scope"][0]
+account.saved = {"client_id": "a" * 32, "refresh_token": "r", "scope": "user-read-playback-state"}
+for device_id, error in [("bad id!", ValueError), ("", ValueError), ("abc123", OSError)]:
+    try:
+        account.transfer(device_id)
+    except error:
+        continue
+    raise AssertionError(f"switched to {device_id!r}")
+account.ask = lambda url, *_: {"devices": [
+    {"id": "s1", "name": "Living Room", "type": "Speaker", "is_active": True},
+    {"id": "c2", "name": "Laptop", "type": "Computer", "is_active": False},
+    {"id": "x3", "name": "Locked", "type": "Speaker", "is_restricted": True},
+    {"id": None, "name": "No ID"}]}
+assert account.devices() == [{"id": "s1", "name": "Living Room", "type": "Speaker", "active": True},
+                             {"id": "c2", "name": "Laptop", "type": "Computer", "active": False}]
 # Letting a light go ends its sound sync, and it cannot start again until the light is taken back.
 app.queue(*app.parse_command("strip", "sync", True))
 app.set_connection("strip", False)
