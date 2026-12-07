@@ -275,7 +275,7 @@ picture.paste((20, 40, 220), (0, 20, 60, 40))
 buffer = io.BytesIO()
 picture.save(buffer, "PNG")
 found = spotify.cover_colors(buffer.getvalue())
-assert sorted(c.index(max(c)) for c in found) == [0, 2], found  # one red, one blue, and nothing for the black
+assert sorted(c.index(max(c)) for c in found) == [0, 2], found  # one red, one blue, and nothing for the black around them
 
 
 def colors_of(*fills):
@@ -287,8 +287,8 @@ def colors_of(*fills):
     return spotify.cover_colors(data.getvalue())
 
 
-assert colors_of() == []  # all black: no colors, so sound sync colors it from the sound
-assert colors_of((40, 40, 40), (90, 90, 90)) == []  # dark greys too
+assert colors_of() == [(255, 255, 255)]  # all black: pure white
+assert colors_of((40, 40, 40), (90, 90, 90)) == [(255, 255, 255)]  # dark greys too
 assert colors_of((250, 250, 250), (220, 220, 220)) == [(255, 255, 255)]  # white and light grey: pure white
 mixed = colors_of((200, 20, 20), (255, 255, 255))
 assert mixed[-1] == (255, 255, 255) and mixed[0].index(max(mixed[0])) == 0, mixed  # colors first, then white

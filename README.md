@@ -72,8 +72,8 @@ Choose the colors on the **Sound** tab. Both lights share this choice.
 - **Color range:** pick two colors. Low sounds take the first, high sounds the second, going around the color wheel
   from the first to the second.
 - **Album cover:** cycles through the colors of the current song's cover. White and light grey show as pure white;
-  black and dark grey are left out. Needs Spotify (below). Without a song, or with a cover that is all black or grey,
-  it looks like Spectrum.
+  black and dark grey are left out, and a cover that is all black or grey gives pure white. Needs Spotify (below).
+  Without a song it looks like Spectrum.
 
 Brightness and color fade in and out instead of jumping, and the light never goes fully dark. This also keeps it from
 flashing, which can trigger seizures.

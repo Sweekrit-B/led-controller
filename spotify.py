@@ -169,8 +169,8 @@ class Spotify:
 
 def cover_colors(data, most=5):
     """Up to `most` strong colors of a picture, as (red, green, blue), in hue order, then pure white if white or light
-    grey is among them. Black, dark and grey parts are left out, as the lights cannot show them, so an all-black
-    cover gives none and sound sync colors it from the sound instead."""
+    grey is among them. Black, dark and grey parts are left out, as the lights cannot show them; a cover with nothing
+    else, such as an all-black one, gives pure white."""
     picture = Image.open(io.BytesIO(data)).convert("RGB").resize((48, 48))
     bins = [[0, 0, 0] for _ in range(12)]  # per twelfth of the color wheel: weight, hue, saturation
     white = 0.0  # weight of white and light grey
@@ -191,4 +191,6 @@ def cover_colors(data, most=5):
     hues = sorted((hue / weight % 1, max(0.75, saturation / weight)) for _, found in strongest if found
                   for weight, hue, saturation in [found])
     colors = [tuple(round(c * 255) for c in colorsys.hsv_to_rgb(hue, saturation, 1)) for hue, saturation in hues]
-    return colors + [(255, 255, 255)] * any(found is None for _, found in strongest)
+    if not strongest or any(found is None for _, found in strongest):
+        colors.append((255, 255, 255))
+    return colors
