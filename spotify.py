@@ -1,0 +1,149 @@
+"""What the user's Spotify account is playing, on any device, and the colors of its cover.
+
+Spotify gives out track details only, never the audio. Sign-in uses PKCE, so there is no client secret:
+https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow
+"""
+import base64
+import colorsys
+import hashlib
+import io
+import json
+import os
+import secrets
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from PIL import Image
+
+AUTHORIZE = "https://accounts.spotify.com/authorize"
+TOKEN = "https://accounts.spotify.com/api/token"
+PLAYER = "https://api.spotify.com/v1/me/player?additional_types=track,episode"
+SCOPE = "user-read-playback-state"
+
+
+class Wait(Exception):
+    """Spotify asked for fewer requests. args[0] is in seconds."""
+
+
+class Spotify:
+    def __init__(self, path):
+        self.path = path  # holds the client ID and the refresh token
+        self.lock = threading.Lock()
+        self.access, self.expires = None, 0
+        self.login = None  # (state, verifier, redirect) while a sign-in is under way
+        self.cover = (None, [])  # (url, colors) of the last cover, so each is fetched once
+        try:
+            self.saved = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.saved = {}
+
+    @property
+    def connected(self):
+        return "refresh_token" in self.saved
+
+    def save(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        # The token gives access to the account's playback, so only its owner may read the file.
+        with open(os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as file:
+            json.dump(self.saved, file)
+
+    def sign_in_url(self, client_id, redirect):
+        if not (client_id.isascii() and client_id.isalnum() and len(client_id) == 32):
+            raise ValueError("client ID")
+        state, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(64)
+        self.login = (state, verifier, redirect)
+        self.saved = {"client_id": client_id}
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+        return AUTHORIZE + "?" + urllib.parse.urlencode({
+            "response_type": "code", "client_id": client_id, "redirect_uri": redirect, "scope": SCOPE,
+            "state": state, "code_challenge_method": "S256", "code_challenge": challenge})
+
+    def finish_sign_in(self, code, state):
+        """Raises unless this answers the sign-in that this app started."""
+        if not self.login or not secrets.compare_digest(state.encode(), self.login[0].encode()):
+            raise ValueError("state")
+        _, verifier, redirect = self.login
+        self.login = None  # each sign-in can be used once
+        with self.lock:
+            self.take_tokens({"grant_type": "authorization_code", "code": code, "redirect_uri": redirect, "code_verifier": verifier})
+
+    def disconnect(self):
+        with self.lock:
+            self.saved, self.access, self.login = {}, None, None
+            self.path.unlink(missing_ok=True)
+
+    def take_tokens(self, form):
+        form["client_id"] = self.saved["client_id"]
+        with urllib.request.urlopen(TOKEN, urllib.parse.urlencode(form).encode(), timeout=5) as reply:
+            tokens = json.load(reply)
+        self.access, self.expires = tokens["access_token"], time.monotonic() + tokens["expires_in"] - 60
+        if tokens.get("refresh_token"):  # Spotify sometimes replaces it
+            self.saved["refresh_token"] = tokens["refresh_token"]
+            self.save()
+
+    def playing(self):
+        """{"title", "url", "device", "colors"} of what is playing now, or None."""
+        with self.lock:
+            if not self.connected:
+                return None
+            if not self.access or time.monotonic() > self.expires:
+                try:
+                    self.take_tokens({"grant_type": "refresh_token", "refresh_token": self.saved["refresh_token"]})
+                except urllib.error.HTTPError as error:
+                    if error.code != 400:
+                        raise
+                    del self.saved["refresh_token"]  # sign-ins end after 6 months
+                    raise OSError("Spotify signed you out. Connect it again.") from None
+            request = urllib.request.Request(PLAYER, headers={"Authorization": f"Bearer {self.access}"})
+        try:
+            with urllib.request.urlopen(request, timeout=5) as reply:
+                state = json.load(reply) if reply.status == 200 else None  # 204: nothing is playing
+        except urllib.error.HTTPError as error:
+            if error.code == 429:
+                raise Wait(int(error.headers.get("Retry-After", 30))) from None
+            if error.code == 401:
+                self.access = None
+            if error.code == 403:
+                raise OSError("Spotify refused. The developer app's owner needs Premium, and your account must be on its user list.") from None
+            raise
+        if not state or not state.get("is_playing") or not state.get("item"):
+            return None
+        item = state["item"]
+        images = (item.get("album") or item).get("images") or []  # podcasts have no album
+        artists = ", ".join(artist["name"] for artist in item.get("artists", []))
+        return {"title": f"{item['name']} by {artists}" if artists else item["name"],
+                "url": item.get("external_urls", {}).get("spotify", ""),
+                "device": (state.get("device") or {}).get("name", ""),
+                "colors": self.colors_of(images[-1]["url"]) if images else []}  # the last one is the smallest
+
+    def colors_of(self, url):
+        if url != self.cover[0]:
+            if not url.startswith("https://"):
+                return []
+            with urllib.request.urlopen(url, timeout=5) as reply:
+                self.cover = (url, cover_colors(reply.read(2_000_000)))
+        return self.cover[1]
+
+
+def cover_colors(data, most=5):
+    """Up to `most` strong colors of a picture, as (red, green, blue), in hue order."""
+    picture = Image.open(io.BytesIO(data)).convert("RGB").resize((48, 48))
+    bins = [[0, 0, 0] for _ in range(12)]  # per twelfth of the color wheel: weight, hue, saturation
+    for count, pixel in picture.getcolors(48 * 48):
+        hue, saturation, value = colorsys.rgb_to_hsv(*(c / 255 for c in pixel))
+        if saturation > 0.25 and value > 0.2:  # lights cannot show black, grey or brown well
+            weight = count * saturation * value
+            found = bins[int(hue * 12 + 0.5) % 12]
+            shifted = hue - 1 if hue > 23 / 24 else hue  # reds sit on both ends of the wheel
+            found[0] += weight
+            found[1] += shifted * weight
+            found[2] += saturation * weight
+    strongest = sorted((b for b in bins if b[0] > 4), reverse=True)[:most]
+    strongest = [b for b in strongest if b[0] >= strongest[0][0] * 0.08]
+    if not strongest:
+        return [(255, 255, 255), (255, 170, 90)]  # a black and white cover
+    hues = sorted((hue / weight % 1, max(0.75, saturation / weight)) for weight, hue, saturation in strongest)
+    return [tuple(round(c * 255) for c in colorsys.hsv_to_rgb(hue, saturation, 1)) for hue, saturation in hues]

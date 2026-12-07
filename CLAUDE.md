@@ -1,6 +1,6 @@
 # LED Controller
 
-Desktop app for two Bluetooth lights and a keyboard: a Daybetter LED strip (advertises as `P031_...`), a MeRGBW sunset lamp (advertises as `Sunset lights`) and a YUNZII AL71 keyboard (through its 2.4G USB dongle, `3554:fa09`).
+Linux desktop app for two Bluetooth lights and a keyboard: a Daybetter LED strip (advertises as `P031_...`), a MeRGBW sunset lamp (advertises as `Sunset lights`) and a YUNZII AL71 keyboard (through its 2.4G USB dongle, `3554:fa09`).
 
 ## Commands
 
@@ -11,6 +11,8 @@ Desktop app for two Bluetooth lights and a keyboard: a Daybetter LED strip (adve
 
 - `app.py`: Bluetooth connection, local web server on port 8765, and the Chrome app window.
 - `keyboard.py`: the keyboard's lighting protocol.
+- `sound.py`: turns the computer's sound output into colors for the two lights.
+- `spotify.py`: Spotify sign-in, what is playing, and cover colors.
 - `70-led-controller.rules`: udev rule that lets the app use the dongle. README.md has the install command.
 - `keyboard-backup.txt`: the keyboard's original settings, as 10 raw reply packets. It does not include the color table. Not in git.
 - `index.html`: the whole interface. Plain HTML, CSS and JavaScript with no build step.
@@ -26,6 +28,16 @@ Desktop app for two Bluetooth lights and a keyboard: a Daybetter LED strip (adve
 - Both lights ignore colors while off, so `send_pending` turns them on first.
 - The whole strip shows one color at a time. The protocol has no effect speed and no control of single LEDs.
 - `daybetter_led_strip` logs Bluetooth write errors instead of raising them. Its `power`, `color`, `brightness` and `effect` attributes change only after the strip confirms a command.
+
+## Following sound
+
+- Sound comes through SoundCard's PulseAudio backend, which PipeWire serves. "This computer's sound" is the default output's monitor source.
+- The microphone is opt-in: off at every start, open only while a light follows sound. Never store or send audio.
+- Only the strip and lamp can. Never add the keyboard: it saves every write.
+- Keep the sharpest values in `FADING` (`sound.py`, smoothness 0) slow. Fast flashing can trigger seizures.
+- Colors from sound never switch a light on. Only pressing "Sound sync" does.
+- Spotify gives no audio, and its beat analysis is closed to new apps. For other devices the colors only drift.
+- Never log or serve Spotify tokens. Keep the `state` check on the sign-in callback and the `Host` check in `do_GET`.
 
 ## Keyboard
 

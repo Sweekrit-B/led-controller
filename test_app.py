@@ -84,4 +84,208 @@ for bad in [("keyboard", "power", True), ("keyboard", "other", lighting), ("keyb
     except (KeyError, TypeError, ValueError):
         continue
     raise AssertionError(f"accepted {bad}")
+
+# Reading settings and writing them back, against a stand-in for the dongle that answers like the real one.
+class FakeDongle(keyboard.Dongle):
+    def __init__(self):
+        self.replies, self.sent = [], []
+
+    def send(self, packet):
+        self.sent.append(packet)
+        if packet[1] == 0x44:
+            for i in range(10):
+                part = config[i * 14:i * 14 + 14]
+                body = bytes((0x13, 0x44, 0x0A, i, len(part))) + part.ljust(14, b"\0")
+                self.replies.append(body + bytes((sum(body) & 0xFF,)))
+        else:
+            self.replies.append(packet)
+
+    def receive(self, seconds):
+        return self.replies.pop(0) if self.replies else b""
+
+
+dongle = FakeDongle()
+assert dongle.read() == config
+dongle.write(changed, colors)
+assert len(dongle.sent) == 1 + 10 + 37 + 1
+
+
+async def second_copy_is_refused():
+    app.PORT = 0  # any free port
+    first = app.ThreadingHTTPServer(("127.0.0.1", app.PORT), app.Handler)
+    try:
+        app.ThreadingHTTPServer(first.server_address, app.Handler).server_close()
+    except OSError:
+        return True
+    finally:
+        first.server_close()
+
+
+assert asyncio.run(second_copy_is_refused())
+
+# Following sound: only the two lights can, and choosing anything by hand ends it.
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import sound
+
+try:
+    app.parse_command("keyboard", "sync", True)
+    raise AssertionError("the keyboard saves every write, so it must not follow sound")
+except (KeyError, TypeError, ValueError):
+    pass
+strip_commands = app.pending["strip"]
+strip_commands.clear()
+app.queue(*app.parse_command("strip", "sync", True))
+assert app.synced == {"strip"} and strip_commands == {"power": ("set_power", True)}
+app.status["strip"].update(connected=True, power=False)
+app.show_sound((1, 2, 3))
+assert "look" not in strip_commands  # a light that is off stays off
+app.status["strip"]["power"] = True
+app.show_sound((1, 2, 3))
+assert strip_commands["look"] == ("set_color", (1, 2, 3))
+app.queue(*app.parse_command("strip", "brightness", 50))
+assert app.synced == {"strip"}  # brightness still works while following
+app.queue(*off)
+assert not app.synced and "look" not in strip_commands and not app.status["strip"]["sync"]
+
+t = np.arange(int(sound.RATE * sound.STEP)) / sound.RATE
+tone = lambda hertz: np.repeat(0.5 * np.sin(2 * np.pi * hertz * t)[:, None], 2, axis=1)
+spectrum = {"style": "spectrum", "from": 0, "to": 120, "smooth": 50}
+
+
+def painted(samples, settings=spectrum, cover=None, drifting=False, seconds=0, steps=20):
+    mixer, painter = sound.Mixer(), sound.Painter()
+    heard = (None, None) if samples is None else mixer.step(samples)
+    return [painter.step(heard, settings, cover, drifting, seconds) for _ in range(steps)][-1]
+
+
+for hertz, strongest in ((80, 0), (800, 1), (5000, 2)):
+    color = painted(tone(hertz))
+    assert color.index(max(color)) == strongest and max(color) > 240, (hertz, color)
+# A color range from red to green: low sounds are red, high sounds are green.
+ranged = {**spectrum, "style": "range"}
+low, high = painted(tone(80), ranged), painted(tone(5000), ranged)
+assert low[0] > 240 and low[1] < 40 and high[1] > 240 and high[0] < 40, (low, high)
+assert painted(tone(80), {**ranged, "style": "cover"}, [(0, 0, 255)])[2] > 240
+# Quiet playback still counts, silence is dim, and music playing elsewhere is bright.
+assert max(painted(tone(80) * 0.0006)) > 240
+assert max(painted(None)) < 100 and max(painted(None, drifting=True)) > 190
+# Loud and silent in turns, as fast as possible, never makes the brightness jump.
+mixer, painter = sound.Mixer(), sound.Painter()
+levels = [max(painter.step(mixer.step(tone(80) * (i % 2)), spectrum, None, False, 0)) for i in range(40)]
+assert all(-0.08 * 255 < b - a < 0.17 * 255 for a, b in zip(levels, levels[1:])) and min(levels) >= 0.34 * 255
+# Smoother settings change less per step and stay in a narrower range. Even the sharpest cannot flash quickly.
+swings = []
+for smooth in (0, 50, 100):
+    mixer, painter = sound.Mixer(), sound.Painter()
+    levels = [max(painter.step(mixer.step(tone(80) * (i // 12 % 2)), {**spectrum, "smooth": smooth}, None, False, 0)) for i in range(96)]
+    swings.append((max(b - a for a, b in zip(levels, levels[1:])), max(levels) - min(levels), min(levels)))
+assert swings[0][0] > swings[1][0] > swings[2][0] and swings[0][1] > swings[1][1] > swings[2][1], swings
+assert swings[0][0] <= 0.31 * 255 and swings[0][2] >= 0.19 * 255, swings
+fade = sound.fading(0)
+steps_per_flash = (1 - fade["floor"]) / fade["rise"] + (1 - fade["floor"]) / fade["fall"]
+assert steps_per_flash * sound.STEP > 1 / 3  # fewer than 3 flashes a second
+# A sudden change of pitch cross-fades from one color to the next.
+mixer, painter = sound.Mixer(), sound.Painter()
+colors = [painter.step(mixer.step(tone(80 if i < 20 else 5000)), spectrum, None, False, 0) for i in range(45)]
+assert max(abs(x - y) for a, b in zip(colors, colors[1:]) for x, y in zip(a, b)) < 0.25 * 255
+assert colors[19][0] > 240 and colors[-1][2] > 240
+
+# The microphone: a quiet room's noise is silence, and music above it counts, also when it never pauses.
+mixer = sound.Mixer(room=True)
+assert all(mixer.step(tone(80) * 0.004) == (None, None) for _ in range(50))
+assert mixer.step(tone(80) * 0.05)[0] is not None
+mixer = sound.Mixer(room=True)
+assert all(mixer.step(tone(80) * 0.05)[0] is not None for _ in range(2000))
+
+assert app.settings["mic"] is False
+assert app.parse_settings({"mic": True})["mic"] is True
+app.SETTINGS_FILE = Path(tempfile.mkdtemp()) / "sound.json"
+app.change_settings(app.parse_settings({"mic": True, "from": 5}))
+app.settings.update(mic=False, **{"from": 260})
+app.load_settings()
+assert app.settings["from"] == 5 and app.settings["mic"] is False  # off again after a restart
+assert app.parse_settings({"style": "range", "from": 10})["from"] == 10
+for bad in [{"style": "strobe"}, {"from": 360}, {"to": "x"}, {"other": 1}, {"mic": "yes"}, {"smooth": 101}, {"smooth": -1}]:
+    try:
+        app.parse_settings(bad)
+    except (TypeError, ValueError):
+        continue
+    raise AssertionError(f"accepted {bad}")
+
+# Spotify: cover colors, and a sign-in that only answers itself. Nothing here reaches Spotify.
+import io
+
+import spotify
+from PIL import Image
+
+picture = Image.new("RGB", (60, 60), (0, 0, 0))
+picture.paste((200, 20, 20), (0, 0, 60, 20))
+picture.paste((20, 40, 220), (0, 20, 60, 40))
+buffer = io.BytesIO()
+picture.save(buffer, "PNG")
+found = spotify.cover_colors(buffer.getvalue())
+assert sorted(c.index(max(c)) for c in found) == [0, 2], found  # one red, one blue
+account = spotify.Spotify(Path(tempfile.gettempdir()) / "led-controller-test-unused.json")
+url = account.sign_in_url("a" * 32, "http://127.0.0.1:8765/spotify/callback")
+assert "code_challenge_method=S256" in url and "client_secret" not in url and not account.connected
+for bad in [lambda: account.finish_sign_in("code", "wrong"), lambda: account.sign_in_url("not an ID", "x")]:
+    try:
+        bad()
+    except ValueError:
+        continue
+    raise AssertionError("accepted a bad sign-in")
+# Letting a light go ends its sound sync, and it cannot start again until the light is taken back.
+app.queue(*app.parse_command("strip", "sync", True))
+app.set_connection("strip", False)
+assert not app.synced and app.status["strip"]["released"] and not app.status["strip"]["sync"]
+app.queue(*app.parse_command("strip", "sync", True))
+assert not app.synced
+app.set_connection("strip", True)
+app.queue(*app.parse_command("strip", "sync", True))
+assert app.synced == {"strip"}
+
+
+class Light:
+    connected, power, closed = True, True, False
+
+    async def disconnect(self):
+        self.closed = True
+
+
+async def let_go():
+    """run_light really disconnects a released light and drops what was waiting for it."""
+    held = Light()
+
+    class Scanner:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+    async def found(*_):
+        return type("Device", (), {"address": "x"})
+
+    async def connect_to(_):
+        pass
+
+    held.connect_to = connect_to
+    app.BleakScanner, app.find_light = Scanner, found
+    app.synced.clear()
+    app.pending["strip"].clear()
+    task = asyncio.create_task(app.run_light("strip", lambda address: held))
+    await asyncio.sleep(0.1)
+    assert app.status["strip"]["connected"]
+    app.set_connection("strip", False)
+    app.queue(*off)
+    await asyncio.sleep(0.4)
+    assert held.closed and not app.pending["strip"] and not app.status["strip"]["connected"]
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+
+
+asyncio.run(let_go())
 print("ok")

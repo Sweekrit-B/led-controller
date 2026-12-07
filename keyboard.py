@@ -8,7 +8,9 @@ import threading
 import time
 from pathlib import Path
 
-DONGLE = "00003554:0000FA09"
+DONGLE = (0x3554, 0xFA09)  # USB vendor and product
+LINUX_ID = "%08X:%08X" % DONGLE
+MISSING = "Plug in the keyboard's USB dongle."
 CONTROL = bytes.fromhex("0602ff0902a1018513")  # start of the control interface's report descriptor
 SLOTS = bytes.fromhex("ff0000 00ff00 0000ff ffff00 ff00ff 00ffff ffffff")  # factory colors of every effect
 RAINBOW = 7  # color slot
@@ -20,12 +22,27 @@ lock = threading.Lock()
 def find():
     """Path of the dongle's control interface. Raises OSError if it cannot be used."""
     for device in Path("/sys/class/hidraw").iterdir():
-        if DONGLE in (device / "device/uevent").read_text() and (device / "device/report_descriptor").read_bytes().startswith(CONTROL):
+        if LINUX_ID in (device / "device/uevent").read_text() and (device / "device/report_descriptor").read_bytes().startswith(CONTROL):
             path = f"/dev/{device.name}"
             if not os.access(path, os.R_OK | os.W_OK):
                 raise PermissionError("Linux is blocking the keyboard. Install the udev rule from README.md.")
             return path
-    raise FileNotFoundError("Plug in the keyboard's USB dongle.")
+    raise FileNotFoundError(MISSING)
+
+
+class Port:
+    def __init__(self, path):
+        self.file = os.open(path, os.O_RDWR)
+
+    def close(self):
+        os.close(self.file)
+
+    def send(self, packet):
+        os.write(self.file, packet)
+
+    def receive(self, seconds):
+        """The next packet, or b"" if none arrives in time."""
+        return os.read(self.file, 64) if select.select([self.file], [], [], seconds)[0] else b""
 
 
 def frame(command, kind, index=0, data=b"", length=None):
@@ -58,28 +75,24 @@ def palette(color):
     return (bytes(21) + (bytes(color or SLOTS[:3]) + SLOTS[3:]) * 13).ljust(506, b"\0") + b"\x5a\xa5" + bytes(4)
 
 
-class Dongle:
-    def __init__(self, path):
-        self.file = os.open(path, os.O_RDWR)
-
+class Dongle(Port):
     def __enter__(self):
         return self
 
     def __exit__(self, *_):
-        os.close(self.file)
+        self.close()
 
     def wait_for(self, matches, seconds):
         end = time.monotonic() + seconds
         while (left := end - time.monotonic()) > 0:
-            if select.select([self.file], [], [], left)[0]:
-                reply = os.read(self.file, 64)
-                if matches(reply):
-                    return reply
+            reply = self.receive(left)
+            if reply and matches(reply):
+                return reply
 
     def read(self):
         parts = {}
         for _ in range(3):
-            os.write(self.file, frame(0x44, 1))
+            self.send(frame(0x44, 1))
             while len(parts) < 10:
                 reply = self.wait_for(lambda r: len(r) == 20 and r[:3] == b"\x13\x44\x0a" and sum(r[:19]) & 0xFF == r[19], 0.6)
                 if not reply:
@@ -92,12 +105,12 @@ class Dongle:
     def write(self, config, colors):
         for packet in frames(0x04, 0x0A, config) + frames(0x09, 0x25, colors):
             for _ in range(3):
-                os.write(self.file, packet)
+                self.send(packet)
                 if self.wait_for(packet.__eq__, 0.5):
                     break
             else:
                 raise TimeoutError("The keyboard stopped answering. Trying again.")
-        os.write(self.file, frame(0x0A, 1, data=b"\x07", length=4))  # save. The keyboard does not confirm it.
+        self.send(frame(0x0A, 1, data=b"\x07", length=4))  # save. The keyboard does not confirm it.
         time.sleep(0.5)
 
 

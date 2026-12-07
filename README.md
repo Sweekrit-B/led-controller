@@ -14,7 +14,8 @@ A Linux desktop app that controls three lights from one window:
 
 ## Install
 
-You need Linux, Python 3, Bluetooth and Google Chrome. The app is developed on Ubuntu with Python 3.14.
+You need Linux with PipeWire or PulseAudio, Python 3.11 or newer, Bluetooth and Google Chrome. The app is developed on
+Ubuntu with Python 3.14.
 
 ```bash
 git clone https://github.com/Sweekrit-B/led-controller.git
@@ -53,6 +54,63 @@ sudo udevadm trigger --subsystem-match=hidraw
 ```
 
 With this rule, any program you run can send commands to the keyboard and may be able to read some key presses.
+
+## Using a light from another app
+
+Each Bluetooth light accepts one connection at a time. Press **Disconnect** under the light's name to let its phone app
+or another computer connect, and **Connect** to take it back. Disconnecting also ends sound sync.
+
+## Lights that follow sound
+
+Press **Sound sync** (**Sound** in a narrow window) on the strip or lamp screen. The light then changes with whatever
+this computer is playing, such as Spotify, a game or a video, and louder is brighter. It listens to the default sound
+output, not the microphone (unless you turn that on, below), and nothing is recorded. Choosing a color or effect, or using the power switch, ends it.
+
+Choose the colors on the **Sound** tab. Both lights share this choice.
+
+- **Spectrum:** bass is red, mids are green, treble is blue.
+- **Color range:** pick two colors. Low sounds take the first, high sounds the second, going around the color wheel
+  from the first to the second.
+- **Album cover:** cycles through the colors of the current song's cover. Needs Spotify (below). Without a song it
+  looks like Spectrum.
+
+Brightness and color fade in and out instead of jumping, and the light never goes fully dark. This also keeps it from
+flashing, which can trigger seizures.
+
+The **Smooth** slider, below Brightness on the **Sound** tab, sets how gentle this is. Higher values fade more slowly,
+cross-fade colors for longer and keep the brightness in a narrower range. Lower values follow the beat more sharply. The keyboard cannot follow sound: it
+saves every change to its memory, which would wear it out.
+
+### Microphone
+
+For music from a PS5, TV or speaker, press **Use microphone** on the **Sound** tab. The lights then follow what the
+computer's default microphone hears, including voices and other noise. The microphone is open only while a light has
+sound sync on. The audio is analyzed on this computer and never saved or sent anywhere. It is off again each time the
+app starts.
+
+If the lights barely react, turn the music up, and turn off noise cancelling for the microphone (for example
+EasyEffects or a PipeWire noise-suppression filter): it is designed to remove exactly this kind of sound.
+
+### Spotify
+
+Connect Spotify for cover colors, and for music that plays on another device, such as a PS5. Spotify shares what is
+playing but not the sound, so for another device the lights drift through the colors at a steady brightness instead of
+following the beat. This happens whenever nothing is heard. To follow the beat, use the microphone (above).
+
+Set it up once:
+
+1. Sign in at [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) and create an app. Spotify
+   requires the app's owner to have Premium.
+2. Add `http://127.0.0.1:8765/spotify/callback` as its redirect URI and choose the Web API.
+3. If others will use your app, add their accounts to its user list (5 at most).
+4. Copy the app's **Client ID** (not the secret) into the **Sound** tab, press **Connect** and agree in the browser.
+
+The app can only read what is playing. The sign-in is saved in `spotify.json`, in `~/.local/share/led-controller`, and lasts 6 months. **Disconnect** deletes it. Spotify is only asked while
+sound sync is on.
+
+This is for personal use. Spotify's [developer policy](https://developer.spotify.com/policy) restricts analyzing its
+content and synchronizing recordings with visuals. It does not mention lights, but check it before you share or publish
+anything built on this.
 
 ## Before you use it with a keyboard
 
