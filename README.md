@@ -81,6 +81,20 @@ The **Smooth** slider, below Brightness on the **Sound** tab, sets how gentle th
 cross-fade colors for longer and keep the brightness in a narrower range. Lower values follow the beat more sharply. The keyboard cannot follow sound: it
 saves every change to its memory, which would wear it out.
 
+### A Sonos or other AirPlay speaker
+
+Spotify Connect streams to a Sonos directly, so this computer never hears it. To follow the beat, play on this
+computer and send its sound to the speaker over AirPlay. PipeWire can do that without root:
+
+```bash
+mkdir -p ~/.config/pipewire/pipewire.conf.d
+printf 'context.modules = [ { name = libpipewire-module-raop-discover } ]\n' > ~/.config/pipewire/pipewire.conf.d/raop-discover.conf
+systemctl --user restart pipewire pipewire-pulse wireplumber
+```
+
+Choose the speaker as the output in Settings → Sound, and play Spotify on this computer, not on the speaker. AirPlay
+plays about 2 seconds late, so set **Delay** on the **Sound** tab until the lights match what you hear.
+
 ### Microphone
 
 For music from a PS5, TV or speaker, press **Use microphone** on the **Sound** tab. The lights then follow what the

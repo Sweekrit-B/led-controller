@@ -29,7 +29,8 @@ CHROME_PROFILE = Path.home() / ".local/share/led-controller"
 pending = {"strip": {}, "lamp": {}, "keyboard": {}}
 status = {name: {"connected": False, "power": None, "message": "Starting", "sync": False, "sound": ""} for name in pending}
 synced = set()  # lights that follow sound
-settings = {"style": "spectrum", "from": 260, "to": 340, "mic": False, "smooth": 50}  # how they follow it. from and to are hues.
+# How they follow it. from and to are hues; delay (ms) holds the colors back for a speaker that buffers, such as AirPlay.
+settings = {"style": "spectrum", "from": 260, "to": 340, "mic": False, "smooth": 50, "delay": 0}
 SETTINGS_FILE = CHROME_PROFILE / "sound.json"
 account = spotify.Spotify(CHROME_PROFILE / "spotify.json")
 music = {"track": None, "message": ""}  # what Spotify is playing
@@ -71,9 +72,9 @@ def parse_command(device, name, value):
 def parse_settings(new):
     """The sound settings with the page's changes. Raises on bad input."""
     merged = {**settings, **new}
-    if set(merged) != set(settings) or merged["style"] not in sound.STYLES or type(merged["mic"]) is not bool or not all(0 <= int(merged[k]) < 360 for k in ("from", "to")) or not 0 <= int(merged["smooth"]) <= 100:
+    if set(merged) != set(settings) or merged["style"] not in sound.STYLES or type(merged["mic"]) is not bool or not all(0 <= int(merged[k]) < 360 for k in ("from", "to")) or not 0 <= int(merged["smooth"]) <= 100 or not 0 <= int(merged["delay"]) <= sound.MAX_DELAY:
         raise ValueError("settings")
-    return {"style": merged["style"], "from": int(merged["from"]), "to": int(merged["to"]), "mic": merged["mic"], "smooth": int(merged["smooth"])}
+    return {"style": merged["style"], "from": int(merged["from"]), "to": int(merged["to"]), "mic": merged["mic"], "smooth": int(merged["smooth"]), "delay": int(merged["delay"])}
 
 
 def change_settings(new):
@@ -143,12 +144,14 @@ def sound_failed(message):
 async def run_sound():
     """While any light follows sound, listen and color the lights."""
     loop = asyncio.get_running_loop()
-    heard = {"value": (None, None), "at": 0, "loud": 0}
+    heard = {"loud": 0}
+    delay = sound.Delay()
 
     def hear(value):
-        heard.update(value=value, at=time.monotonic())
+        now = time.monotonic()
+        delay.add(now, value)
         if value[0] is not None:
-            heard["loud"] = heard["at"]
+            heard["loud"] = now
 
     wanted, microphone, stop = sound.start(lambda value: loop.call_soon_threadsafe(hear, value),
                                lambda message: loop.call_soon_threadsafe(sound_failed, message))
@@ -162,7 +165,7 @@ async def run_sound():
                 track = music["track"]
                 # Spotify says music is playing, but nothing is heard: it plays elsewhere, such as on a PS5.
                 drifting = bool(track) and now - heard["loud"] > 2
-                value = heard["value"] if now - heard["at"] < 0.5 else (None, None)
+                value = delay.value(now, settings["delay"])
                 show_sound(painter.step(value, settings, track and track["colors"], drifting, now))
             else:
                 painter = sound.Painter()  # so that the next time fades in from dim

@@ -1,4 +1,5 @@
 """Turns sound into a color, for lights that follow it: what this computer plays, or what its microphone hears."""
+import collections
 import colorsys
 import threading
 import time
@@ -23,6 +24,7 @@ FADING = {"floor": (0.2, 0.35, 0.55), "ease": (0.7, 0.4, 0.2), "tint": (0.3, 0.1
 DRIFT = 0.8  # brightness while the music plays somewhere else
 HOLD = 5  # seconds per cover color
 STYLES = ("spectrum", "range", "cover")
+MAX_DELAY = 5000  # ms. AirPlay to a Sonos takes about 2 s; the lights can wait this long for a speaker.
 
 
 class Mixer:
@@ -54,6 +56,26 @@ class Mixer:
         # Take out most of what the bands have in common, or every sound looks the same.
         shares = shares - 0.8 * shares.min()
         return (loudness / self.loudest) ** 2, shares / max(shares.max(), 1e-9)
+
+
+class Delay:
+    """Holds what was heard, to show it when a speaker that buffers (AirPlay, a Sonos) plays it."""
+
+    def __init__(self):
+        self.heard = collections.deque()  # (time, value), oldest first
+
+    def add(self, at, value):
+        self.heard.append((at, value))
+        while self.heard and self.heard[0][0] < at - MAX_DELAY / 1000 - 1:
+            self.heard.popleft()
+
+    def value(self, now, delay_ms):
+        """What was heard delay_ms before now, or (None, None) if nothing was heard then."""
+        then = now - delay_ms / 1000
+        for at, value in reversed(self.heard):
+            if at <= then:
+                return value if then - at < 0.5 else (None, None)
+        return None, None
 
 
 def fading(smooth):

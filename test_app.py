@@ -208,7 +208,17 @@ app.settings.update(mic=False, **{"from": 260})
 app.load_settings()
 assert app.settings["from"] == 5 and app.settings["mic"] is False  # off again after a restart
 assert app.parse_settings({"style": "range", "from": 10})["from"] == 10
-for bad in [{"style": "strobe"}, {"from": 360}, {"to": "x"}, {"other": 1}, {"mic": "yes"}, {"smooth": 101}, {"smooth": -1}]:
+assert app.parse_settings({"delay": 2000})["delay"] == 2000
+# The delay shows what was heard that long ago, and nothing when the gap is too old or not reached yet.
+held = sound.Delay()
+for i in range(40):  # 12 steps a second for about 3.3 s
+    held.add(i / 12, (i, None))
+assert held.value(39 / 12, 0) == (39, None)
+assert held.value(39 / 12, 2000) == (15, None)  # 2 s earlier: step 15
+assert held.value(1.0, 2000) == (None, None)  # before anything was heard
+held.add(100, (99, None))
+assert held.value(100, 2000) == (None, None)  # a 2 s old moment fell in a silent gap
+for bad in [{"style": "strobe"}, {"from": 360}, {"to": "x"}, {"other": 1}, {"mic": "yes"}, {"smooth": 101}, {"smooth": -1}, {"delay": -1}, {"delay": 5001}]:
     try:
         app.parse_settings(bad)
     except (TypeError, ValueError):
